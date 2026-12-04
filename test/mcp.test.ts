@@ -1023,6 +1023,41 @@ describe("archives MCP server", () => {
     expect(providersMock.all).not.toHaveBeenCalled();
   });
 
+  it("says an empty Memento listing is no proof and names the failing upstreams", async () => {
+    stubProvider(
+      providersMock.memento,
+      {
+        success: true,
+        pages: [],
+        _meta: {
+          source: "memento",
+          provider: "memento",
+          aggregatorMiss: true,
+          failingUpstreams: [
+            { name: "Internet Archive", failures: 5334 },
+            { name: "UK Web\nArchive", dormant: true },
+          ],
+        },
+      },
+      "memento",
+    );
+    const client = await connectTestClient();
+
+    const response = await client.callTool({
+      name: "archives_snapshots",
+      arguments: { target: "https://example.com/", provider: "memento" },
+    });
+
+    const body = text(response.content);
+    expect(response.isError).toBeUndefined();
+    expect(body).toContain("Not a confirmed zero: MemGator answered 404");
+    expect(body).toContain(
+      "  Internet Archive: 5334 consecutive failures\n  UK Web Archive: dormant",
+    );
+    expect(body).toContain("Ask provider=wayback");
+    expect(body).not.toContain("No snapshots.");
+  });
+
   it("offers every provider spelling it accepts, and no other", async () => {
     const client = await connectTestClient();
 

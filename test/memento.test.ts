@@ -187,11 +187,101 @@ describe("Memento aggregator", () => {
 
   it("returns an empty success when MemGator reports no mementos as 404", async () => {
     fetchMock.mockRejectedValueOnce({ status: 404, data: "404 page not found" });
+    rawMock.mockRejectedValueOnce(new Error("about is down"));
 
     const response = await createArchive(createMemento()).snapshots("never-captured.example");
 
     expect(response.success).toBe(true);
     expect(response.pages).toEqual([]);
+    expect(response._meta?.aggregatorMiss).toBe(true);
+    expect(response._meta).not.toHaveProperty("failingUpstreams");
+  });
+
+  it("names the upstreams MemGator lists as failing when its TimeMap answers 404", async () => {
+    fetchMock.mockRejectedValueOnce({ status: 404, data: "404 page not found" });
+    rawMock.mockResolvedValueOnce(
+      rawResponse(
+        [
+          "## Upstream Archives",
+          "",
+          "1. [Archive.today](https://archive.today/)",
+          "7. [Icelandic Web Archive](https://wayback.vefsafn.is/) - (Consecutive failures: 33269)",
+          "8. [Internet Archive](https://web.archive.org/) - (Consecutive failures: 5334)",
+          "9. [UK Web Archive](https://webarchive.org.uk/) - (DORMANT)",
+          "",
+        ].join("\n"),
+        { url: "https://memgator.cs.odu.edu/about", headers: { "content-type": "text/plain" } },
+      ),
+    );
+
+    const response = await createArchive(createMemento()).snapshots("https://example.com/");
+
+    expect(response.success).toBe(true);
+    expect(response._meta?.failingUpstreams).toEqual([
+      { name: "Icelandic Web Archive", failures: 33269 },
+      { name: "Internet Archive", failures: 5334 },
+      { name: "UK Web Archive", dormant: true },
+    ]);
+    expect(rawMock.mock.calls[0]?.[0]).toBe("/about");
+    expect(rawMock.mock.calls[0]?.[1]).toMatchObject({
+      baseURL: "https://memgator.cs.odu.edu",
+      retry: 0,
+      timeout: 5000,
+    });
+  });
+
+  it("fails the listing when the caller aborts during the /about read", async () => {
+    const controller = new AbortController();
+    fetchMock.mockRejectedValueOnce({ status: 404, data: "404 page not found" });
+    rawMock.mockImplementationOnce(async (_request, init) => {
+      controller.abort();
+      init?.signal?.throwIfAborted();
+      return rawResponse("");
+    });
+
+    const response = await createArchive(createMemento()).snapshots("https://example.com/", {
+      signal: controller.signal,
+    });
+
+    expect(response.success).toBe(false);
+  });
+
+  it("keeps timeout: 0 as no deadline on the /about read", async () => {
+    fetchMock.mockRejectedValueOnce({ status: 404, data: "404 page not found" });
+    rawMock.mockResolvedValueOnce(rawResponse(""));
+
+    await createArchive(createMemento()).snapshots("https://example.com/", { timeout: 0 });
+
+    expect(rawMock.mock.calls[0]?.[1]).toMatchObject({ timeout: 0 });
+  });
+
+  it("leaves /about alone when the TimeMap has mementos", async () => {
+    fetchMock.mockResolvedValueOnce({
+      original_uri: "https://example.com/",
+      mementos: {
+        list: [
+          {
+            datetime: "2020-04-02T13:30:00Z",
+            uri: "https://arquivo.pt/wayback/20200402133000/https://example.com/",
+          },
+        ],
+      },
+    });
+
+    const response = await createArchive(createMemento()).snapshots("https://example.com/");
+
+    expect(response._meta).not.toHaveProperty("aggregatorMiss");
+    expect(rawMock).not.toHaveBeenCalled();
+  });
+
+  it("says a 404 TimeMap is no proof when content finds no capture", async () => {
+    fetchMock.mockRejectedValueOnce({ status: 404, data: "404 page not found" });
+
+    const response = await createArchive(createMemento()).content("https://example.com/");
+
+    expect(response.success).toBe(false);
+    expect(response.error).toContain("MemGator found none in the archives it reached");
+    expect(rawMock).not.toHaveBeenCalled();
   });
 
   it("normalizes an invalid custom aggregator URL as a provider error", async () => {
