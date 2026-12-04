@@ -1,6 +1,7 @@
 import { objectContaining } from "./_matchers";
 import { describe, it, expect, vi, beforeEach } from "vite-plus/test";
-import { fetchData } from "../src/utils/_fetch";
+import { gzipSync } from "node:zlib";
+import { FetchError, fetchData, fetchResponse } from "../src/utils/_fetch";
 import { createArchive, resetConfig } from "../src";
 import type { CommonCrawlOptions } from "../src/_providers";
 import createCommonCrawl from "../src/providers/commoncrawl";
@@ -368,3 +369,175 @@ describe("Common Crawl", () => {
     });
   });
 });
+
+describe("Common Crawl with the CDX server down", () => {
+  /* Real CC-MAIN-2024-46 rows around com,example)/, cut to the fields the provider reads. */
+  const before = rowLine(
+    "com,examplaza)/what-is-whatsapp-group-link-for-waec-expo-waec",
+    "20241105134026",
+    "https://examplaza.com/what-is-whatsapp-group-link-for-waec-expo-waec",
+  );
+  const home = [
+    rowLine("com,example)/", "20241101192457", "https://www.example.com"),
+    rowLine("com,example)/", "20241101224026", "https://example.com"),
+    rowLine("com,example)/", "20241114232455", "http://www.example.com"),
+    rowLine("com,example)/", "20241114232932", "https://www.example.com"),
+  ];
+  const robots = rowLine(
+    "com,example)/robots.txt",
+    "20241101192457",
+    "https://www.example.com/robots.txt",
+  );
+  const blockA = gzipSync(`${[before, ...home].join("\n")}\n`);
+  const blockB = gzipSync(`${robots}\n`);
+  const cluster = [
+    `com,examplaza)/what-is-whatsapp-group-link-for-waec-expo-waec 20241105134026\tcdx-00064.gz\t0\t${blockA.length}\t1`,
+    `com,example)/robots.txt 20241101192457\tcdx-00064.gz\t${blockA.length}\t${blockB.length}\t2`,
+  ].join("\n");
+  const files = new Uint8Array([...blockA, ...blockB]);
+  const crawlTable = `<table><tbody>
+    <tr><td><a href="/crawl-data/CC-MAIN-2024-46/index.html">CC-MAIN-2024-46</a></td><td><a href="#">November 2024</a></td></tr>
+    <tr><td><a href="/crawl-data/CC-MAIN-2024-10/index.html">CC-MAIN-2024-10</a></td><td><a href="#">February/March 2024</a></td></tr>
+  </tbody></table>`;
+  const refused = new FetchError("GET", "https://index.commoncrawl.org/CC-MAIN-2024-46-index", {
+    cause: new TypeError("fetch failed"),
+  });
+
+  /* Serves one byte range of `body` the way data.commoncrawl.org does. */
+  function ranged(body: Uint8Array, range: string | undefined): Response {
+    const [, start = "0", end = "0"] = /bytes=(\d+)-(\d+)/.exec(range ?? "") ?? [];
+    const last = Math.min(Number(end), body.length - 1);
+    return new Response(body.slice(Number(start), last + 1), {
+      status: 206,
+      headers: { "content-range": `bytes ${start}-${last}/${body.length}` },
+    });
+  }
+
+  beforeEach(() => {
+    vi.mocked(fetchData).mockImplementation(async (request, options) => {
+      if (options?.baseURL === "https://index.commoncrawl.org") throw refused;
+      if (request === "/cc-index/collections/index.html") return crawlTable;
+      throw new Error(`unexpected fetchData ${request}`);
+    });
+    vi.mocked(fetchResponse).mockImplementation(async (request, options) => {
+      const range = options?.headers?.range;
+      if (request.endsWith("/indexes/cluster.idx"))
+        return ranged(new TextEncoder().encode(cluster), range);
+      if (request.endsWith("/indexes/cdx-00064.gz")) return ranged(files, range);
+      throw new Error(`unexpected fetchResponse ${request}`);
+    });
+  });
+
+  it("lists a page from the index files", async () => {
+    const result = await createCommonCrawl({ collection: "CC-MAIN-2024-46" }).snapshots(
+      "https://example.com/",
+      { limit: 3 },
+    );
+
+    expect(result.success).toBe(true);
+    expect(result._meta?.collection).toBe("CC-MAIN-2024-46");
+    expect(result.pages.map((page) => page.timestamp)).toEqual([
+      "2024-11-01T19:24:57Z",
+      "2024-11-01T22:40:26Z",
+      "2024-11-14T23:24:55Z",
+    ]);
+    expect(fetchResponse).toHaveBeenCalledWith(
+      "/cc-index/collections/CC-MAIN-2024-46/indexes/cluster.idx",
+      objectContaining({ baseURL: "https://data.commoncrawl.org" }),
+    );
+  });
+
+  it("lists every page under a domain, not the neighbours in the same block", async () => {
+    const result = await createCommonCrawl({ collection: "CC-MAIN-2024-46" }).snapshots(
+      "example.com",
+    );
+
+    expect(result.pages.map((page) => page.url)).toEqual([
+      "https://www.example.com",
+      "https://example.com",
+      "http://www.example.com",
+      "https://www.example.com",
+      "https://www.example.com/robots.txt",
+    ]);
+  });
+
+  it("keeps the newest captures when the order asks for them", async () => {
+    const result = await createCommonCrawl({ collection: "CC-MAIN-2024-46" }).snapshots(
+      "https://example.com/",
+      { limit: 2, order: "newest" },
+    );
+
+    expect(result.pages.map((page) => page.timestamp)).toEqual([
+      "2024-11-14T23:29:32Z",
+      "2024-11-14T23:24:55Z",
+    ]);
+  });
+
+  it("dates the crawls from the collections page when collinfo.json is down", async () => {
+    const result = await createCommonCrawl().snapshots("https://example.com/", {
+      from: "2024-11",
+      to: "2024-11",
+      order: "oldest",
+    });
+
+    expect(result.success).toBe(true);
+    expect(result._meta?.collection).toBe("CC-MAIN-2024-46");
+    expect(result.pages).toHaveLength(4);
+  });
+
+  it("names both failures when the index files fail too", async () => {
+    vi.mocked(fetchResponse).mockResolvedValue(new Response("whole file", { status: 200 }));
+
+    const result = await createCommonCrawl({ collection: "CC-MAIN-2024-46" }).snapshots(
+      "https://example.com/",
+    );
+
+    expect(result.success).toBe(false);
+    expect(result.error).toContain("fetch failed");
+    expect(result.error).toContain("ignored the byte range on cluster.idx");
+  });
+
+  it("stops reading the files once the caller aborts", async () => {
+    const controller = new AbortController();
+    vi.mocked(fetchResponse).mockImplementation(async () => {
+      controller.abort(new Error("caller gave up"));
+      throw new Error("socket closed");
+    });
+
+    const result = await createCommonCrawl({ collection: "CC-MAIN-2024-46" }).snapshots(
+      "https://example.com/",
+      { signal: controller.signal },
+    );
+
+    expect(result.success).toBe(false);
+    expect(result.error).toBe("caller gave up");
+  });
+
+  it("leaves a 4xx from the CDX server alone", async () => {
+    const badRequest = new FetchError("GET", "https://index.commoncrawl.org/x", {
+      response: new Response("", { status: 400, statusText: "Bad Request" }),
+      data: "bad query",
+    });
+    vi.mocked(fetchData).mockRejectedValue(badRequest);
+
+    const result = await createCommonCrawl({ collection: "CC-MAIN-2024-46" }).snapshots(
+      "https://example.com/",
+    );
+
+    expect(result.success).toBe(false);
+    expect(fetchResponse).not.toHaveBeenCalled();
+  });
+});
+
+/* One index line with the fields `listingPage` reads. */
+function rowLine(key: string, timestamp: string, url: string): string {
+  const fields = {
+    url,
+    mime: "text/html",
+    status: "200",
+    length: "1278",
+    offset: "0",
+    filename: "x.warc.gz",
+  };
+  return `${key} ${timestamp} ${JSON.stringify(fields)}`;
+}

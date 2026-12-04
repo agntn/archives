@@ -1,4 +1,4 @@
-import { fetchData } from "../utils/_fetch.ts";
+import { FetchError, fetchData } from "../utils/_fetch.ts";
 import type {
   ArchiveContentOptions,
   ArchiveContentResponse,
@@ -38,6 +38,7 @@ import {
   listingPattern,
 } from "../utils/index.ts";
 import { BaseProvider } from "./base-provider.ts";
+import { readCrawlTable, readIndexFiles, type CrawlFile } from "./_commoncrawl-files.ts";
 
 const BASE_URL = "https://index.commoncrawl.org";
 const DATA_BASE_URL = "https://data.commoncrawl.org";
@@ -236,6 +237,15 @@ function parseCollinfo(value: unknown): CrawlIndex[] {
     .filter((crawl): crawl is CrawlIndex => crawl !== undefined);
 }
 
+/* Crawls from the collections page, dated by the month their announcement names. */
+function tableCrawls(crawls: ReadonlyArray<Readonly<CrawlFile>>): CrawlIndex[] {
+  return crawls.map(({ name, from, to }) => ({
+    collectionName: name,
+    indexName: indexName(name),
+    ...(from && to ? { from, to } : {}),
+  }));
+}
+
 function isDated(crawl: Readonly<CrawlIndex>): crawl is DatedCrawl {
   return crawl.from !== undefined && crawl.to !== undefined;
 }
@@ -295,7 +305,7 @@ function commonCrawlContentResponse(
 }
 
 async function fetchIndexRecords(
-  path: string,
+  index: Readonly<CrawlIndex>,
   params: Readonly<Record<string, string>>,
   options: Readonly<ArchiveOptions>,
 ): Promise<{ records: Array<Record<string, string>>; queryParams: unknown }> {
@@ -307,11 +317,44 @@ async function fetchIndexRecords(
     isExpectedFailure: (failure) => isNoCaptureError(failure, NO_CAPTURES),
   });
   try {
-    const raw: unknown = await fetchData(`/${path}`, fetchOptions);
+    const raw: unknown = await fetchData(`/${index.indexName}`, fetchOptions);
     return { records: parseIndexRecords(raw), queryParams: fetchOptions.params };
   } catch (error) {
-    if (!isNoCaptureError(error, NO_CAPTURES)) throw error;
-    return { records: [], queryParams: fetchOptions.params };
+    if (isNoCaptureError(error, NO_CAPTURES))
+      return { records: [], queryParams: fetchOptions.params };
+    const records = await orFiles(error, {
+      read: () => readIndexFiles(index.collectionName, params, options),
+      signal: options.signal,
+    });
+    return { records, queryParams: fetchOptions.params };
+  }
+}
+
+/* A CDX server that never answered or answered 5xx; anything else is the caller's to see. */
+function serverDown(error: unknown): error is FetchError {
+  return error instanceof FetchError && (error.status === undefined || error.status >= 500);
+}
+
+/**
+ * Answers from the index files when the CDX server is down, keeping its error if they fail too.
+ *
+ * @param error - What the CDX server threw
+ * @param fallback - The same lookup against data.commoncrawl.org, and the call's signal
+ * @param fallback.read - The lookup
+ * @param fallback.signal - Cancels the call; an abort is passed on as it is
+ * @returns {Promise<T>} What the index files say
+ */
+async function orFiles<T>(
+  error: unknown,
+  fallback: Readonly<{ read: () => Promise<T>; signal?: AbortSignal }>,
+): Promise<T> {
+  if (!serverDown(error)) throw error;
+  try {
+    return await fallback.read();
+  } catch (failure) {
+    fallback.signal?.throwIfAborted();
+    const reason = failure instanceof Error ? failure.message : String(failure);
+    throw new Error(`${error.message}; the index files failed too: ${reason}`, { cause: error });
   }
 }
 
@@ -379,7 +422,7 @@ export class CommonCrawlProvider extends BaseProvider<CommonCrawlOptions> {
       collectionName = collection;
 
       const { records, queryParams } = await fetchIndexRecords(
-        index.indexName,
+        index,
         listingQuery(domain, options),
         options,
       );
@@ -426,7 +469,7 @@ export class CommonCrawlProvider extends BaseProvider<CommonCrawlOptions> {
       const index = await this.resolveIndex(options, (crawls) => crawlForTimestamp(crawls, wanted));
       collectionName = index.collectionName;
 
-      const captures = await this.findCaptures(index.indexName, target, wanted, options);
+      const captures = await this.findCaptures(index, target, wanted, options);
       const capture = selectCapture(
         preferSameUrl(captures, url, (candidate) => candidate.url),
         wanted,
@@ -480,8 +523,15 @@ export class CommonCrawlProvider extends BaseProvider<CommonCrawlOptions> {
         timeout: options.timeout,
       },
     );
-    const response: unknown = await fetchData("/collinfo.json", fetchOptions);
-    const [newest, ...older] = parseCollinfo(response);
+    const crawls = await fetchData("/collinfo.json", fetchOptions).then(
+      (response) => parseCollinfo(response),
+      async (error: unknown) =>
+        orFiles(error, {
+          read: async () => tableCrawls(await readCrawlTable(options)),
+          signal: options.signal,
+        }),
+    );
+    const [newest, ...older] = crawls;
     if (!newest) throw new Error("Common Crawl collinfo.json returned no usable collection");
     return [newest, ...older];
   }
@@ -490,19 +540,19 @@ export class CommonCrawlProvider extends BaseProvider<CommonCrawlOptions> {
    * Lists the indexed captures of one exact URL, with their WARC coordinates.
    * The row cap leaves enough captures to sort frequently crawled URLs before selection.
    *
-   * @param indexName - Index Name.
+   * @param index - Crawl to ask.
    * @param target - Target.
    * @param wanted - Wanted.
    * @param options - Options.
    * @returns {Promise<CrawlCapture[]>} A promise resolving to the operation result.
    */
   private async findCaptures(
-    indexName: string,
+    index: Readonly<CrawlIndex>,
     target: string,
     wanted: string,
     options: Readonly<ArchiveContentOptions>,
   ): Promise<CrawlCapture[]> {
-    const { records } = await fetchIndexRecords(indexName, contentQuery(target, wanted), options);
+    const { records } = await fetchIndexRecords(index, contentQuery(target, wanted), options);
     return records
       .map((record) => crawlCapture(record, target))
       .filter((capture): capture is CrawlCapture => capture !== undefined);
