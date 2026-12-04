@@ -380,6 +380,7 @@ describe("Pi extension", () => {
     expect(archivesMock.content).not.toHaveBeenCalled();
   });
 
+  /** Pi gets the abort itself, not a failed result. */
   it("stops an in-flight archive request when the tool is cancelled", async () => {
     archivesMock.snapshots.mockImplementation(
       (_target: string, options: Readonly<{ signal?: AbortSignal }>) =>
@@ -417,11 +418,7 @@ describe("Pi extension", () => {
     );
     controller.abort(new Error("cancelled by test"));
 
-    const cancelled = await execution;
-    expect(cancelled.isError).toBe(true);
-    expect(cancelled.content[0]).toMatchObject({
-      text: stringContaining("cancelled by test"),
-    });
+    await expect(execution).rejects.toThrow("cancelled by test");
     // OMP still receives the failed result itself, so its details must not carry the signal.
     const failed = await snapshotArchives(
       { target: "example.com", provider: "wayback" },

@@ -22,7 +22,7 @@
     "ufo": "catalog:deps",
     "zod": "catalog:deps"
   },
-  "packageManager": "pnpm@12.11.2",
+  "packageManager": "pnpm@12.26.0",
   "devDependencies": {
     "@iconify-json/lucide": "catalog:dev",
     "@iconify-json/simple-icons": "catalog:dev",

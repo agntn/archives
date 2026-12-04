@@ -59,7 +59,7 @@ export default async function archivesOmpExtension(pi: ExtensionAPI): Promise<vo
       { describeCall: (args) => describeCall(tool.name, args) },
     ]),
   );
-  registerOmpTools(pi, archivesTools, { Text: pi.pi.Text, renderers });
+  registerOmpTools(pi, archivesTools, { renderers });
 
   pi.registerCommand("archive", {
     description: "Search web archives with archives: /archive [domain-or-url]",
