@@ -36,7 +36,8 @@
   },
   "files": [
     "dist",
-    "extensions"
+    "extensions",
+    "licenses"
   ],
   "type": "module",
   "sideEffects": false,

@@ -1,38 +1,44 @@
 /**
- * SURT keys as the Common Crawl index sorts them: a port of Internet Archive's `surt` 0.3.1.
+ * SURT keys as the Common Crawl CDX server sorts them.
  *
- * Bytes are kept one per char (latin1), so escaping and comparison work on the URL's UTF-8 bytes.
+ * A TypeScript rewrite of `org.archive.url` from IIPC webarchive-commons (Apache-2.0, see
+ * `licenses/webarchive-commons.txt`). Where Python `surt` keys differently, the server's keys win.
+ * Strings hold one UTF-8 byte per char.
  */
 
 import { quote } from "./_utils.ts";
 
-/** Characters `surt` leaves unescaped, on top of letters, digits and `_.-~`. */
-const SAFE = new Set("!\"$&'()*+,-./:;<=>?@[\\]^_`{|}~");
-
-const PATH_SESSIONS = [
-  /^(.*\/)(\((?:[a-z]\([0-9a-z]{24}\))+\)\/)([^?]+\.aspx.*)$/i,
-  /^(.*\/)(\([0-9a-z]{24}\)\/)([^?]+\.aspx.*)$/i,
-];
-
-const QUERY_SESSIONS = [
-  /^(.*)(?:jsessionid=[0-9a-z]{32})(?:&(.*))?$/i,
-  /^(.*)(?:phpsessid=[0-9a-z]{32})(?:&(.*))?$/i,
-  /^(.*)(?:sid=[0-9a-z]{32})(?:&(.*))?$/i,
-  /^(.*)(?:aspsessionid[a-z]{8}=[a-z]{24})(?:&(.*))?$/i,
-  /^(.*)(?:cfid=[^&]+&cftoken=[^&]+)(?:&(.*))?$/i,
-];
-
-/** RFC 2396 appendix B, as `surt` narrows it: scheme, authority, path, query. */
-const URI = /^(?:([a-z][a-z0-9+.-]*):)?(?:\/\/([^/?#]*))?([^?#]*)(?:\?([^#]*))?/i;
-
-/** A URL split the way Python's `urlsplit` does it, bytes as latin1 chars. */
-interface UrlParts {
+/** The parts a key needs; an empty `host` means none. */
+interface HandyUrl {
   readonly scheme: string;
-  readonly host?: string;
+  readonly host: string;
   readonly port?: number;
-  readonly path?: string;
+  readonly path: string;
   readonly query?: string;
 }
+
+/** RFC 2396 appendix B, minus the fragment. */
+const RFC2396 = /^(?:([a-z][\d+.a-z-]*):)?(?:\/\/([^#/?]*))?([^#?]*)(?:\?([^#]*))?/i;
+
+/** ASP.NET session ids in a path, as group 1. */
+const PATH_SESSIONS = [
+  /^.*\/(\((?:[a-z]\([\da-z]{24}\))+\)\/)[^?]+\.aspx.*$/di,
+  /^.*\/(\([\da-z]{24}\)\/)[^?]+\.aspx.*$/di,
+];
+
+/** Query session ids, with what surrounds them in groups 1 and 2. */
+const QUERY_SESSIONS = [
+  /^(.*)jsessionid=[\da-z]{32}(?:&(.*))?$/i,
+  /^(.*)phpsessid=[\da-z]{32}(?:&(.*))?$/i,
+  /^(.*)sid=[\da-z]{32}(?:&(.*))?$/i,
+  /^(.*)aspsessionid[a-z]{8}=[a-z]{24}(?:&(.*))?$/i,
+  /^(.*)cfid=[^&]+&cftoken=[^&]+(?:&(.*))?$/i,
+];
+
+const DEFAULT_PORTS = new Map([
+  ["http", 80],
+  ["https", 443],
+]);
 
 /**
  * The SURT key of a URL: `https://www.Example.com/A?b=1&a=2` gives `com,example)/a?a=2&b=1`.
@@ -42,167 +48,230 @@ interface UrlParts {
  * @throws {TypeError} When the port is not a number from 0 to 65535
  */
 export function surt(url: string): string {
-  const parts = parse(toBytes(url));
-  const query = canonicalQuery(parts.query);
-  const tail = query === undefined ? "" : `?${query}`;
-  if (parts.host === undefined) {
-    const path = canonicalPath(parts.path, false) || (tail ? "/" : "");
-    return fromBytes(`${parts.scheme}:${path}${tail}`);
-  }
-  const host = canonicalHost(parts.host).split(".").toReversed().join(",");
-  const port =
-    parts.port === undefined || parts.port === defaultPort(parts.scheme) ? "" : `:${parts.port}`;
-  return fromBytes(`${host}${port})${canonicalPath(parts.path, true)}${tail}`);
+  if (!url) return "-";
+  if (url.startsWith("filedesc")) return url;
+  return fromBytes(key(canonicalize(parse(toBytes(url)))));
 }
 
 /**
- * The index range a CDX `url` pattern covers, as pywb computes it.
+ * The index range a CDX `url` pattern covers, as the CDX server works it out.
  *
  * @param pattern - `example.com/page`, `example.com/*` or `*.example.com`
  * @returns {{ start: string; end: string }} Keys from `start` inclusive to `end` exclusive
  */
 export function surtRange(pattern: string): { start: string; end: string } {
-  if (pattern.startsWith("*.")) {
-    const host = surt(pattern.slice(2)).split(")/")[0] ?? "";
-    return { start: host.includes(",") ? `${host})/` : `${host},`, end: `${host}-` };
-  }
-  if (!pattern.endsWith("*")) {
-    const key = surt(pattern);
-    return { start: key, end: `${key}!` };
-  }
-  return prefixRange(pattern.slice(0, -1));
+  if (pattern.startsWith("*.")) return domainRange(pattern.slice(2));
+  if (pattern.endsWith("*")) return prefixRange(pattern.slice(0, -1));
+  const start = surt(pattern);
+  return { start, end: `${start}!` };
 }
 
-/* pywb's `prefix` match: the key with the URL's own trailing `/` or `?`, up to its successor. */
+/* Every host under a domain; a bare TLD starts at `com,`. */
+function domainRange(domain: string): { start: string; end: string } {
+  const host = surt(domain).split(")/")[0] ?? "";
+  return { start: host.includes(",") ? `${host})/` : `${host},`, end: `${host}-` };
+}
+
+/* Keeps the trailing `/` or `?`, so `/a/*` skips `/ab`. */
 function prefixRange(url: string): { start: string; end: string } {
-  let start = surt(url);
-  if (url.endsWith("/") && !start.endsWith("/")) start += "/";
-  if (url.endsWith("?") && !start.endsWith("?")) start += "?";
+  const key = surt(url);
+  const kept = /[/?]$/.exec(url)?.[0] ?? "";
+  const start = key.endsWith(kept) ? key : key + kept;
   const last = start.codePointAt(start.length - 1) ?? 0;
   return { start, end: start.slice(0, -1) + String.fromCodePoint(last + 1) };
 }
 
-/* `handyurl.parse`: trims, adds `http://`, splits, and lifts the host out of `http:////host`. */
-function parse(raw: string): UrlParts {
-  const [, scheme = "", netloc = "", path = "", query] = URI.exec(withScheme(raw)) ?? [];
-  const authority = splitAuthority(netloc.replace(/:+$/, ""));
-  const lifted =
-    authority.host === undefined && scheme.startsWith("http") ? liftHost(path) : undefined;
-  return { scheme, ...(lifted ?? { ...authority, path }), query };
+/* `URLParser.parse`, Python `surt` flavour. */
+function parse(raw: string): HandyUrl {
+  const [, scheme = "", authority = "", path = "", query] = RFC2396.exec(withScheme(raw)) ?? [];
+  const [host, port] = hostAndPort(authority.slice(authority.lastIndexOf("@") + 1));
+  const url = { scheme, host, path, ...(query ? { query } : {}), ...portField(port) };
+  return !host && path && scheme.startsWith("http") ? { ...url, ...liftHost(path) } : url;
 }
 
-/* `http:////host/page` keeps the host in the path; `surt` takes it back out. */
-function liftHost(path: string): { host: string; path: string } | undefined {
-  if (!path) return undefined;
-  const [host = "", ...rest] = path.replace(/^\/+/, "").split("/");
-  return { host, path: `/${rest.join("/")}` };
-}
-
-/* Tabs and newlines out, `http://` in front when there's no scheme, doubled `http://` once. */
+/* Trimmed, tabs and newlines out, one `http://` in front. */
 function withScheme(raw: string): string {
-  const url = raw.trim().replaceAll(/[\n\r\t]/g, "");
-  const schemed = /^[a-z][a-z0-9+.-]*:/i.test(url) ? url : `http://${url}`;
-  return schemed.replace(/^(https?:\/\/)+/i, "$1");
+  const url = raw.replaceAll(/^[\t\n\v\f\r ]+|[\t\n\v\f\r ]+$/g, "").replaceAll(/[\t\n\r]/g, "");
+  const schemed = /^[a-z][\d+.a-z-]*:/i.test(url) ? url : `http://${url}`;
+  return schemed.replace(/^(https?:\/\/)+/, "$1");
 }
 
-/* Python's `SplitResult.hostname` and `.port`. */
-function splitAuthority(netloc: string): { host?: string; port?: number } {
-  const hostport = netloc.slice(netloc.lastIndexOf("@") + 1);
-  const bracket = /^\[([^\]]*)\](?::(.*))?$/.exec(hostport);
-  const [host, port] = bracket
-    ? [bracket[1] ?? "", bracket[2] ?? ""]
-    : [hostport.split(":")[0] ?? "", hostport.split(":").slice(1).join(":")];
+/* Brackets hold IPv6; trailing colons mean no port. */
+function hostAndPort(hostinfo: string): readonly [string, string] {
+  const open = hostinfo.indexOf("[");
+  if (open === -1) return splitAt(hostinfo.replace(/:+$/, ""), ":");
+  const [host, after] = splitAt(hostinfo.slice(open + 1), "]");
+  return [host, splitAt(after.replace(/:+$/, ""), ":")[1]];
+}
+
+function splitAt(value: string, separator: string): readonly [string, string] {
+  const at = value.indexOf(separator);
+  return at === -1 ? [value, ""] : [value.slice(0, at), value.slice(at + 1)];
+}
+
+/* Port 0 means no port, as in Python `surt`. */
+function portField(port: string): { port?: number } {
+  if (!port) return {};
+  const value = /^\d+$/.test(port) ? Number(port) : Number.NaN;
+  if (!(value >= 0 && value <= 65_535)) throw new TypeError(`Invalid port in URL: ${quote(port)}`);
+  return value === 0 ? {} : { port: value };
+}
+
+/* `http:////host:80/page`: the first segment is the host, port included. */
+function liftHost(path: string): { host: string; path: string } {
+  const [host, rest] = splitAt(path.replace(/^\/+/, ""), "/");
+  return { host, path: `/${rest}` };
+}
+
+/* `BasicURLCanonicalizer`, then the aggressive `IAURLCanonicalizer`. */
+function canonicalize(url: Readonly<HandyUrl>): HandyUrl {
+  const host = url.host ? massageHost(basicHost(url.host)) : "";
+  const query = url.query === undefined ? "" : iaQuery(escapeOnce(unescapeRepeatedly(url.query)));
   return {
-    ...(host ? { host: asciiLower(host) } : {}),
-    ...(port ? { port: parsePort(port) } : {}),
+    scheme: url.scheme,
+    host,
+    path: iaPath(basicPath(url.path, Boolean(url.host))),
+    ...(url.port === undefined || url.port === DEFAULT_PORTS.get(asciiLower(url.scheme))
+      ? {}
+      : { port: url.port }),
+    ...(query ? { query } : {}),
   };
 }
 
-function parsePort(port: string): number {
-  const value = /^\d+$/.test(port) ? Number(port) : Number.NaN;
-  if (!(value >= 0 && value <= 65_535)) throw new TypeError(`Invalid port in URL: ${quote(port)}`);
-  return value;
+/* `HandyURL.getURLString` in SURT form, scheme left out. */
+function key(url: Readonly<HandyUrl>): string {
+  const query = url.query === undefined ? "" : `?${url.query}`;
+  const path = url.path || (query ? "/" : "");
+  if (!url.host) return `${url.scheme}:${path}${query}`;
+  const port = url.port === undefined ? "" : `:${url.port}`;
+  return `${reverseHost(url.host)}${port})${path}${query}`;
 }
 
-/* Google's host rules (IDNA, dots, an IP as one number), then Internet Archive's `www` strip. */
-function canonicalHost(raw: string): string {
-  let host = unescapeRepeatedly(raw);
-  if (/[^\p{ASCII}]/u.test(host)) host = toAscii(host);
-  host = host.replaceAll("..", ".").replaceAll(/^\.+|\.+$/g, "");
-  if (/^\d+$/.test(host)) return numericIp(host);
-  return escapeOnce(asciiLower(host)).replace(/^www\d*\./, "");
+function reverseHost(host: string): string {
+  return host.split(".").toReversed().join(",");
 }
 
-/* The IDNA form of a non-ASCII host, or the host as it was when it has none. */
+/* Only the first `www` goes; the Java strips them all. */
+function massageHost(host: string): string {
+  return host.replace(/^www\d*\./, "");
+}
+
+/* Unescaped, IDNA, dots tidied, then an IP or lowercase. */
+function basicHost(raw: string): string {
+  const host = toAscii(unescapeRepeatedly(raw))
+    .replaceAll("..", ".")
+    .replaceAll(/^\.+|\.+$/g, "");
+  return attemptIpFormats(host) ?? escapeOnce(asciiLower(host));
+}
+
+/* IDNA per label, like Python's codec; `.a` stops `１２３` reading as IPv4. */
 function toAscii(host: string): string {
+  if (!/[^\p{ASCII}]/u.test(host)) return host;
   try {
-    return toBytes(new URL(`http://${fromBytes(host)}`).hostname);
+    const labels = transitional(fromBytes(host).replaceAll("\uFFFD", "")).split(".");
+    return toBytes(
+      labels
+        .map((label) =>
+          /[^\p{ASCII}]/u.test(label) ? new URL(`http://${label}.a`).hostname.slice(0, -2) : label,
+        )
+        .join("."),
+    );
   } catch {
     return host;
   }
 }
 
-/* `http://3232235521/` names 192.168.0.1; the low four bytes, as `surt` masks them. */
-function numericIp(digits: string): string {
-  const value = BigInt(digits) & 0xff_ff_ff_ffn;
+/* IDNA2003 maps these; UTS 46 keeps them. */
+function transitional(host: string): string {
+  return host
+    .replaceAll(/[ßẞ]/gu, "ss")
+    .replaceAll("ς", "σ")
+    .replaceAll(/[\u200C\u200D]/gu, "");
+}
+
+/* A bare number masked to 32 bits, dotted forms via `inet_aton`. */
+function attemptIpFormats(host: string): string | undefined {
+  if (/^\d+$/.test(host)) return dotted(BigInt(host) & 0xff_ff_ff_ffn);
+  if (!/^(?:0[0-7]*(?:\.[0-7]+){0,3}|[1-9]\d*(?:\.\d+){0,3})$/.test(host)) return undefined;
+  const value = inetAton(host.split("."));
+  return value === undefined ? undefined : dotted(value);
+}
+
+/* Leading zero is octal; the last part fills the remaining bytes. */
+function inetAton(parts: readonly string[]): bigint | undefined {
+  const values = parts.map((part) => (/^0[0-7]+$/.test(part) ? BigInt(`0o${part}`) : BigInt(part)));
+  if (parts.some((part) => /^0\d*[89]/.test(part))) return undefined;
+  const last = values.at(-1) ?? 0n;
+  const head = values.slice(0, -1);
+  const room = 8n * BigInt(4 - head.length);
+  if (head.some((value) => value > 255n) || last >= 1n << room) return undefined;
+  return head.reduce((sum, value, index) => sum | (value << BigInt(24 - 8 * index)), last);
+}
+
+function dotted(value: bigint): string {
   return [24n, 16n, 8n, 0n].map((shift) => String((value >> shift) & 0xffn)).join(".");
 }
 
 /* Without a host the path is free text, so its dot segments stay. */
-function canonicalPath(raw: string | undefined, hasHost: boolean): string {
-  const unescaped = unescapeRepeatedly(raw ?? "");
-  let path = asciiLower(escapeOnce(hasHost ? normalizePath(unescaped) : unescaped));
-  for (const pattern of PATH_SESSIONS) {
-    const match = pattern.exec(path);
-    if (match) path = (match[1] ?? "") + (match[3] ?? "");
-  }
-  return path.length > 1 && path.endsWith("/") ? path.slice(0, -1) : path;
+function basicPath(raw: string, hasHost: boolean): string {
+  const path = unescapeRepeatedly(raw);
+  return escapeOnce(hasHost ? normalizePath(path) : path);
 }
 
-/* Dot segments resolved, empty segments dropped, a trailing slash kept. */
+/* Dot segments resolved, empty ones dropped, trailing slash kept. */
 function normalizePath(path: string): string {
   if (!path) return "/";
   const kept: string[] = [];
   for (const segment of path.split("/").slice(1)) {
-    if (segment === "..") {
-      if (kept.length > 0) kept.pop();
-      else kept.push(segment);
-    } else if (segment !== ".") kept.push(segment);
+    if (segment === ".") continue;
+    if (segment === ".." && kept.length > 0) kept.pop();
+    else kept.push(segment);
   }
-  const last = kept.pop();
+  const last = kept.pop() ?? "";
   return `/${kept
     .filter(Boolean)
     .map((segment) => `${segment}/`)
-    .join("")}${last ?? ""}`;
+    .join("")}${last}`;
 }
 
-function canonicalQuery(raw: string | undefined): string | undefined {
-  if (!raw) return undefined;
-  let query = escapeOnce(unescapeRepeatedly(raw));
+/* Lowercase, session ids out, no trailing slash past the root. */
+function iaPath(raw: string): string {
+  let path = asciiLower(raw);
+  for (const pattern of PATH_SESSIONS) {
+    const [start, end] = pattern.exec(path)?.indices?.[1] ?? [0, 0];
+    path = path.slice(0, start) + path.slice(end);
+  }
+  return path.length > 1 && path.endsWith("/") ? path.slice(0, -1) : path;
+}
+
+/* Session ids out, lowercase, arguments sorted. */
+function iaQuery(raw: string): string {
+  let query = raw;
   for (const pattern of QUERY_SESSIONS) {
     const match = pattern.exec(query);
     if (match) query = (match[1] ?? "") + (match[2] ?? "");
   }
-  const sorted = alphaReorder(asciiLower(query));
-  return sorted || undefined;
+  return alphaReorderQuery(asciiLower(query));
 }
 
-/* `a=2&b=1` order by name, then value; a bare name sorts before the same name with `=`. */
-function alphaReorder(query: string): string {
+/* By name, then value; `a` sorts before `a=`. */
+function alphaReorderQuery(query: string): string {
   if (query.length <= 1) return query;
-  const pairs = query.split("&").map((arg) => {
-    const at = arg.indexOf("=");
-    return at === -1 ? ([arg] as const) : ([arg.slice(0, at), arg.slice(at + 1)] as const);
-  });
-  pairs.sort(comparePairs);
-  return pairs.map((pair) => pair.join("=")).join("&");
+  return query
+    .split("&")
+    .map((arg) => splitArg(arg))
+    .toSorted(compareArgs)
+    .map((arg) => arg.join("="))
+    .join("&");
 }
 
-function comparePairs(a: readonly string[], b: readonly string[]): number {
-  const name = compare(a[0] ?? "", b[0] ?? "");
-  if (name !== 0) return name;
-  if (a.length !== b.length) return a.length - b.length;
-  return compare(a[1] ?? "", b[1] ?? "");
+function splitArg(arg: string): readonly string[] {
+  const at = arg.indexOf("=");
+  return at === -1 ? [arg] : [arg.slice(0, at), arg.slice(at + 1)];
+}
+
+function compareArgs(a: readonly string[], b: readonly string[]): number {
+  return compare(a[0] ?? "", b[0] ?? "") || a.length - b.length || compare(a[1] ?? "", b[1] ?? "");
 }
 
 function compare(a: string, b: string): number {
@@ -210,17 +279,11 @@ function compare(a: string, b: string): number {
   return a < b ? -1 : 1;
 }
 
-function defaultPort(scheme: string): number | undefined {
-  const lower = scheme.toLowerCase();
-  if (lower === "http") return 80;
-  return lower === "https" ? 443 : undefined;
-}
-
-/* `%XX` decoded until nothing changes, as `unquote_to_bytes` in a loop. */
+/* `%XX` decoded until nothing changes. */
 function unescapeRepeatedly(value: string): string {
   let current = value;
   for (;;) {
-    const next = current.replaceAll(/%([0-9a-f]{2})/gi, (_match, hex: string) =>
+    const next = current.replaceAll(/%([\da-f]{2})/gi, (_match, hex: string) =>
       String.fromCodePoint(Number.parseInt(hex, 16)),
     );
     if (next === current) return current;
@@ -228,19 +291,12 @@ function unescapeRepeatedly(value: string): string {
   }
 }
 
-/* Everything outside printable ASCII, plus `%`, `#` and space, as uppercase `%XX`. */
+/* Bytes outside `!` to `~`, plus `#` and `%`, as `%XX`. */
 function escapeOnce(value: string): string {
-  let out = "";
-  for (const char of value) {
-    out += isSafe(char)
-      ? char
-      : `%${(char.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(2, "0")}`;
-  }
-  return out;
-}
-
-function isSafe(char: string): boolean {
-  return /^[\w.~-]$/.test(char) || SAFE.has(char);
+  return value.replaceAll(
+    /[^!-~]|[#%]/g,
+    (char) => `%${(char.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(2, "0")}`,
+  );
 }
 
 /* Python's `bytes.lower()` touches A to Z and nothing else. */
