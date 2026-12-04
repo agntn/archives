@@ -223,6 +223,21 @@ export function normalizeDomain(domain: string, appendWildcard = true): string {
   return isBareHost ? withTrailingSlash(normalizedDomain) + "*" : normalizedDomain;
 }
 
+/** `host:port` up front, which the CDX server's `surt` reads as a scheme when none is written. */
+const PORTED_HOST = /^[^/?#:*]+:\d+(?=[/?#]|$)/u;
+
+/**
+ * The CDX `url` for a target; a ported host keeps its scheme, or `surt` reads the host as one.
+ * @param target - Domain or URL
+ * @param appendWildcard - Whether a bare host should use prefix matching
+ * @returns {string} The value for the index's `url` parameter
+ */
+export function cdxTarget(target: string, appendWildcard = true): string {
+  const normalized = normalizeDomain(target, appendWildcard);
+  if (!PORTED_HOST.test(normalized)) return normalized;
+  return `${SCHEME.exec(target)?.[0] ?? "http://"}${normalized}`;
+}
+
 /**
  * Quotes a value for an error, also escaping the C1, bidi and line separators JSON keeps.
  *
@@ -281,7 +296,7 @@ export function listingPattern(target: string, order: CaptureOrder | undefined):
  * @returns {string} The pattern for the index's `url` parameter
  */
 function pattern(target: string, order: CaptureOrder | undefined): string {
-  return normalizeDomain(target, !(order && SCHEME.test(target.trim())));
+  return cdxTarget(target, !(order && SCHEME.test(target.trim())));
 }
 
 /** A day of clock skew is ordinary; the years ahead some timemaps list are not. */

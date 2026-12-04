@@ -8,7 +8,7 @@ import {
   createFetchOptions,
   createSuccessResponse,
   mapCdxRows,
-  normalizeDomain,
+  cdxTarget,
   preferSameUrl,
   readPlaybackCapture,
   collapseParam,
@@ -123,7 +123,7 @@ export class ArchiveItProvider extends BaseProvider<ArchiveItOptions> {
     try {
       const options = await this.resolveContentOptions(reqOptions);
       const collection = requireCollection(options.collection);
-      const target = normalizeDomain(url, false);
+      const target = cdxTarget(url, false);
       if (target.includes("*")) {
         throw new Error("Reading archived content requires one exact URL, not a wildcard pattern");
       }

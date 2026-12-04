@@ -14,7 +14,7 @@ import {
   createErrorResponse,
   createFetchOptions,
   createSuccessResponse,
-  normalizeDomain,
+  cdxTarget,
   preferSameUrl,
   readPlaybackCapture,
   requestedWindow,
@@ -135,7 +135,7 @@ function arquivoPage(record: Readonly<Record<string, string>>): ArchivedPage | u
 }
 
 function exactContentTarget(url: string): string {
-  const target = normalizeDomain(url, false).trim();
+  const target = cdxTarget(url, false).trim();
   if (!target) throw new Error("Arquivo.pt target must not be empty");
   if (target.includes("*")) {
     throw new Error("Reading archived content requires one exact URL, not a wildcard pattern");

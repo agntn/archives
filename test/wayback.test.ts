@@ -257,6 +257,18 @@ describe("wayback machine", () => {
     );
   });
 
+  /** Without a scheme the CDX server reads `example.com:` as one and finds nothing. */
+  it("asks CDX for a ported site with its scheme", async () => {
+    vi.mocked(fetchData).mockResolvedValueOnce([["original", "timestamp", "statuscode"]]);
+
+    await createArchive(createWayback()).snapshots("http://example.com:8080/");
+
+    expect(fetchData).toHaveBeenCalledWith(
+      "/cdx/search/cdx",
+      objectContaining({ params: objectContaining({ url: "http://example.com:8080/*" }) }),
+    );
+  });
+
   /** The provider is a public export, so it can't lean on `Archive.snapshots` for the refusal. */
   it("refuses an ordered domain when called directly", async () => {
     const result = await createWayback().snapshots("example.com", { order: "newest" });

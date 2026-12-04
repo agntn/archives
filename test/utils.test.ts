@@ -4,6 +4,7 @@ import {
   createFetchOptions,
   createSuccessResponse,
   mapCdxRows,
+  cdxTarget,
   normalizeDomain,
   processInParallel,
   toErrorMessage,
@@ -141,6 +142,22 @@ describe("normalizeDomain", () => {
 
   it("keeps a caller-supplied wildcard", () => {
     expect(normalizeDomain("https://example.com/pages/*")).toBe("example.com/pages/*");
+  });
+});
+
+describe("cdxTarget", () => {
+  it("keeps the scheme in front of a port, which the index would read as one", () => {
+    expect(cdxTarget("http://example.com:8080/", false)).toBe("http://example.com:8080/");
+    expect(cdxTarget("http://example.com:8080/")).toBe("http://example.com:8080/*");
+    expect(cdxTarget("example.com:8080")).toBe("http://example.com:8080/*");
+    expect(cdxTarget("HTTPS://example.com:8443/a?b=1")).toBe("HTTPS://example.com:8443/a?b=1");
+    expect(cdxTarget("https://example.com:80/", false)).toBe("https://example.com:80/");
+    expect(cdxTarget("http://example.com:8080/pages/*")).toBe("http://example.com:8080/pages/*");
+  });
+
+  it("leaves a target without a port as normalizeDomain does", () => {
+    expect(cdxTarget("https://example.com/")).toBe("example.com/*");
+    expect(cdxTarget("https://example.com:443/about", false)).toBe("example.com/about");
   });
 });
 
