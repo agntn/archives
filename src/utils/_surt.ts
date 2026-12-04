@@ -49,7 +49,7 @@ const DEFAULT_PORTS = new Map([
  */
 export function surt(url: string): string {
   if (!url) return "-";
-  if (url.startsWith("filedesc")) return url;
+  if (url.startsWith("filedesc:")) return url;
   return fromBytes(key(canonicalize(parse(toBytes(url)))));
 }
 

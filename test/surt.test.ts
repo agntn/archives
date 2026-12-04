@@ -29,6 +29,8 @@ describe("surt", () => {
     ["http://straße.de/", "de,strasse)/"],
     ["http://example.com:0/", "com,example)/"],
     ["", "-"],
+    ["filedesc:IA-001.arc", "filedesc:IA-001.arc"],
+    ["filedesc.example.org/x", "org,example,filedesc)/x"],
   ])("keys %s as %s", (url, key) => {
     expect(surt(url)).toBe(key);
   });
