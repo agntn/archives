@@ -27,10 +27,23 @@ import {
 import { BaseProvider } from "./base-provider.ts";
 
 const DEFAULT_BASE_URL = "https://memgator.cs.odu.edu";
+/** /about runs a couple of kilobytes; nobody gets more. */
+const MAX_ABOUT_BYTES = 16 * 1024;
+const ABOUT_TIMEOUT = 5000;
+/** One upstream line of MemGator's /about that admits trouble. */
+const UPSTREAM_TROUBLE =
+  /^\d+\.\s+\[([^\]\n]{1,200})\]\([^)\n]*\) - \((DORMANT|Consecutive failures: (\d{1,12}))\)\s*$/gm;
 
 interface JsonTimeMapMemento {
   readonly datetime: string;
   readonly uri: string;
+}
+
+/** An upstream whose silence proves nothing. */
+interface FailingUpstream {
+  readonly name: string;
+  readonly failures?: number;
+  readonly dormant?: true;
 }
 
 interface ParsedTimeMap {
@@ -79,6 +92,45 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function isNotFound(error: unknown): boolean {
   if (!isRecord(error)) return false;
   return error["status"] === 404 || error["statusCode"] === 404;
+}
+
+/**
+ * The upstreams MemGator's /about marks as dormant or failing.
+ *
+ * @param about - Text of the /about page.
+ * @returns {FailingUpstream[]} Each one in the order MemGator lists them.
+ */
+function failingUpstreams(about: string): FailingUpstream[] {
+  return [...about.matchAll(UPSTREAM_TROUBLE)].map(([, name = "", , failures]) =>
+    failures ? { name, failures: Number(failures) } : { name, dormant: true },
+  );
+}
+
+/**
+ * What a TimeMap 404 leaves out: the upstreams MemGator never reached.
+ *
+ * @param baseURL - Aggregator that answered the 404.
+ * @param options - Timeout and signal of the listing.
+ * @returns {Promise<Record<string, unknown>>} `aggregatorMiss`, and `failingUpstreams` if known.
+ */
+async function missMetadata(
+  baseURL: string,
+  options: Readonly<MementoOptions>,
+): Promise<Record<string, unknown>> {
+  const { timeout } = options;
+  try {
+    const about = await fetchBody(baseURL, "/about", {
+      maxBytes: MAX_ABOUT_BYTES,
+      retries: 0,
+      signal: options.signal,
+      timeout: timeout && timeout < ABOUT_TIMEOUT ? timeout : ABOUT_TIMEOUT,
+    });
+    if (about.status !== 200) return { aggregatorMiss: true };
+    return { aggregatorMiss: true, failingUpstreams: failingUpstreams(about.text) };
+  } catch {
+    options.signal?.throwIfAborted();
+    return { aggregatorMiss: true };
+  }
 }
 
 function normalizedHostname(value: string): string {
@@ -315,6 +367,7 @@ export class MementoProvider extends BaseProvider<MementoOptions> {
       const options = await this.resolveOptions(reqOptions);
       target = this.originalURL(domain);
       const timeMap = await this.fetchTimeMap(target, options);
+      const miss = timeMap.miss ? await missMetadata(this.baseURL(options), options) : {};
       const pages = options.order ? orderPages(timeMap.pages, options.order) : timeMap.pages;
       const limitedPages =
         typeof options.limit === "number" ? pages.slice(0, Math.max(0, options.limit)) : pages;
@@ -323,6 +376,7 @@ export class MementoProvider extends BaseProvider<MementoOptions> {
         target,
         aggregator: this.baseURL(options),
         empty: limitedPages.length === 0,
+        ...miss,
       });
     } catch (error) {
       return createErrorResponse(error, "memento", target ? { target } : {});
@@ -345,11 +399,14 @@ export class MementoProvider extends BaseProvider<MementoOptions> {
       const unwrapped = unwrapSnapshotUrl(url);
       const target = this.originalURL(unwrapped.url);
       const wanted = resolveRequestedTimestamp(options.timestamp ?? unwrapped.timestamp);
-      const { pages } = await this.fetchTimeMap(target, options);
+      const { pages, miss } = await this.fetchTimeMap(target, options);
       const capture = selectMementoCapture(pages, target, wanted);
       if (!capture) {
+        const unconfirmed = miss
+          ? "; MemGator found none in the archives it reached, so try provider=wayback"
+          : "";
         return createContentErrorResponse(
-          `No Memento capture for ${target}${wanted ? ` near ${wanted}` : ""}`,
+          `No Memento capture for ${target}${wanted ? ` near ${wanted}` : ""}${unconfirmed}`,
           "memento",
           { requestedTimestamp: wanted || undefined },
         );
@@ -397,7 +454,7 @@ export class MementoProvider extends BaseProvider<MementoOptions> {
   private async fetchTimeMap(
     target: string,
     options: Readonly<MementoOptions & ArchiveContentOptions>,
-  ): Promise<{ pages: ArchivedPage[] }> {
+  ): Promise<{ pages: ArchivedPage[]; miss?: true }> {
     const baseURL = this.baseURL(options);
     let response: unknown;
     try {
@@ -409,7 +466,7 @@ export class MementoProvider extends BaseProvider<MementoOptions> {
         headers: withUserAgent(),
       });
     } catch (error) {
-      if (isNotFound(error)) return { pages: [] };
+      if (isNotFound(error)) return { pages: [], miss: true };
       throw error;
     }
     const timeMap = this.parseTimeMap(response);

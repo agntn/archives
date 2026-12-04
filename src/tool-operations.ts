@@ -2208,6 +2208,7 @@ function formatSnapshots(response: ArchiveResponse): string[] {
   const unsupportedLines = unsupportedProviderLines(response);
   const lines = [
     ...response.pages.map((page, index) => formatPage(page, index)),
+    ...aggregatorMissLines(response),
     ...unsupportedLines,
     ...providerFailureLines(response),
   ];
@@ -2217,6 +2218,43 @@ function formatSnapshots(response: ArchiveResponse): string[] {
   const error = standaloneError(response);
   if (error) lines.push("", `Error: ${sanitizeField(error)}`);
   return lines;
+}
+
+/**
+ * Keeps a MemGator 404 from reading like proof of absence.
+ *
+ * @param response - Archive response carrying provider metadata.
+ * @returns {string[]} The caveat and the failing upstreams, or nothing.
+ */
+function aggregatorMissLines(response: ArchiveResponse): string[] {
+  if (response.pages.length > 0 || response._meta?.aggregatorMiss !== true) return [];
+  const failing = response._meta.failingUpstreams;
+  const upstreams = Array.isArray(failing)
+    ? failing.filter((entry) => isFailingUpstream(entry)).map((entry) => describeUpstream(entry))
+    : [];
+  return [
+    "Not a confirmed zero: MemGator answered 404, which covers only the archives it reached.",
+    ...(upstreams.length > 0
+      ? ["Failing upstreams:", ...upstreams.map((upstream) => `  ${upstream}`)]
+      : []),
+    "Ask provider=wayback or another archive directly before calling the page uncaptured.",
+  ];
+}
+
+function isFailingUpstream(
+  value: unknown,
+): value is Readonly<{ name: string; failures?: number; dormant?: boolean }> {
+  return (
+    typeof value === "object" && value !== null && typeof Reflect.get(value, "name") === "string"
+  );
+}
+
+function describeUpstream(
+  upstream: Readonly<{ name: string; failures?: number; dormant?: boolean }>,
+): string {
+  const state =
+    typeof upstream.failures === "number" ? `${upstream.failures} consecutive failures` : "dormant";
+  return `${sanitizeField(upstream.name)}: ${state}`;
 }
 
 /**
