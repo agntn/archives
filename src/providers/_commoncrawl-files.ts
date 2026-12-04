@@ -83,7 +83,7 @@ export async function readIndexFiles(
   params: Readonly<Record<string, string>>,
   options: Readonly<ArchiveOptions>,
 ): Promise<Array<Record<string, string>>> {
-  if (!/^[\w.-]+$/.test(collection)) {
+  if (!/^\w[\w.-]*$/.test(collection)) {
     throw new TypeError(`Common Crawl collection ${quote(collection)} is not a crawl id`);
   }
   const files = new IndexFiles(`/cc-index/collections/${collection}/indexes`, options);

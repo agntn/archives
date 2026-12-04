@@ -573,6 +573,14 @@ describe("Common Crawl with the CDX server down", () => {
     expect(result.error).toBe("caller gave up");
   });
 
+  it.each(["..", ".", "a/b"])("never puts %s into an index file path", async (collection) => {
+    const result = await createCommonCrawl({ collection }).snapshots("https://example.com/");
+
+    expect(result.success).toBe(false);
+    expect(result.error).toContain("is not a crawl id");
+    expect(fetchResponse).not.toHaveBeenCalled();
+  });
+
   it("leaves a 4xx from the CDX server alone", async () => {
     const badRequest = new FetchError("GET", "https://index.commoncrawl.org/x", {
       response: new Response("", { status: 400, statusText: "Bad Request" }),
