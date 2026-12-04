@@ -414,6 +414,8 @@ describe("Common Crawl with the CDX server down", () => {
   }
 
   beforeEach(() => {
+    resetConfig();
+    vi.resetAllMocks();
     vi.mocked(fetchData).mockImplementation(async (request, options) => {
       if (options?.baseURL === "https://index.commoncrawl.org") throw refused;
       if (request === "/cc-index/collections/index.html") return crawlTable;
@@ -508,6 +510,30 @@ describe("Common Crawl with the CDX server down", () => {
       "https://example.com",
       "https://www.example.com/robots.txt",
     ]);
+  });
+
+  it("answers when ten blocks fill the first read of cluster.idx to the byte", async () => {
+    const line = (index: number, width: number) => {
+      const head = `com,example)/ 202411${String(index + 10).padStart(2, "0")}000000\tcdx-00064.gz\t`;
+      const tail = `\t${blockA.length}\t${index}\n`;
+      return head + "0".repeat(width - head.length - tail.length) + tail;
+    };
+    const ten = Array.from({ length: 10 }, (_, index) => line(index, index < 9 ? 1638 : 1642));
+    const cluster = `${ten.join("")}com,example)/robots.txt 20241101192457\tcdx-00064.gz\t0\t1\t10`;
+    vi.mocked(fetchResponse).mockImplementation(async (request, options) => {
+      const range = options?.headers?.range;
+      if (request.endsWith("/cluster.idx")) return ranged(new TextEncoder().encode(cluster), range);
+      return ranged(files, range);
+    });
+
+    const result = await createCommonCrawl({ collection: "CC-MAIN-2024-46" }).snapshots(
+      "https://example.com/",
+      { order: "newest", limit: 1 },
+    );
+
+    expect(ten.join("")).toHaveLength(16 * 1024);
+    expect(result.success).toBe(true);
+    expect(result.pages.map((page) => page.timestamp)).toEqual(["2024-11-14T23:29:32Z"]);
   });
 
   it("refuses an answer the block budget would cut short", async () => {

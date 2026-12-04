@@ -285,7 +285,7 @@ class IndexFiles {
         else found.push(line);
       }
       if (slice.next >= slice.size) return withPrevious(previous, found, true);
-      if (found.length >= MAX_BLOCKS) break;
+      if (found.length > MAX_BLOCKS) break;
       position = slice.next;
       aligned = slice.nextAligned;
     }
