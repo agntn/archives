@@ -201,26 +201,34 @@ export function withoutDefaultPort(url: string): string {
   );
 }
 
+/** `host:port` up front, which the CDX server's `surt` reads as a scheme when none is written. */
+const PORTED_HOST = /^[^/?#:*]+:\d+(?=[/?#]|$)/u;
+
 /**
  * Normalizes a domain string for search queries
  * @param domain The domain or URL to normalize
  * @param appendWildcard Whether a bare host should use prefix matching
- * @returns {string} Normalized domain string
+ * @returns {string} Normalized domain string, with a scheme only when a port follows the host
  */
 export function normalizeDomain(domain: string, appendWildcard = true): string {
   // Only the scheme says which port is the default, so the port goes before it does.
   const portless = withoutDefaultPort(domain);
   const normalizedDomain = SCHEME.test(portless) ? withoutProtocol(portless) : portless;
+  const normalized =
+    !appendWildcard || domain.includes("*") ? normalizedDomain : withWildcard(normalizedDomain);
+  if (!PORTED_HOST.test(normalizedDomain)) return normalized;
+  return `${SCHEME.exec(portless)?.[0] ?? "http://"}${normalized}`;
+}
 
-  // Create URL pattern for search if requested
-  if (!appendWildcard || domain.includes("*")) {
-    return normalizedDomain;
-  }
-
-  const suffixStart = normalizedDomain.search(/[/?#]/);
-  const isBareHost = suffixStart === -1 || /^\/+$/u.test(normalizedDomain.slice(suffixStart));
-
-  return isBareHost ? withTrailingSlash(normalizedDomain) + "*" : normalizedDomain;
+/**
+ * A bare host becomes a prefix search; a path or query stays exact.
+ * @param address - Address without its scheme
+ * @returns {string} The address, with `/*` after a bare host
+ */
+function withWildcard(address: string): string {
+  const suffixStart = address.search(/[/?#]/);
+  const isBareHost = suffixStart === -1 || /^\/+$/u.test(address.slice(suffixStart));
+  return isBareHost ? withTrailingSlash(address) + "*" : address;
 }
 
 /**

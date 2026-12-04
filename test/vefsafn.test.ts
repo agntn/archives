@@ -118,6 +118,17 @@ describe("Vefsafn", () => {
     ]);
   });
 
+  it("asks for a ported page with one scheme and the slash after the port", async () => {
+    fetchMock.mockResolvedValueOnce(ndjson(""));
+
+    await createVefsafn().snapshots("https://www.ruv.is:8443");
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/cdx",
+      objectContaining({ params: objectContaining({ url: "https://www.ruv.is:8443/" }) }),
+    );
+  });
+
   it("stops reading at the limit and cancels a stream the index would not end", async () => {
     let served = 0;
     const cancel = vi.fn();

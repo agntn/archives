@@ -32,6 +32,7 @@ const MALFORMED = "Vefsafn returned a malformed CDX record";
 
 /**
  * Narrows a target to one exact URL: prefix queries on a large host answered nothing within 25 s.
+ * A ported host keeps its scheme.
  *
  * @param value - The URL or domain asked for.
  * @param operation - What the target is for, named in the error.
@@ -47,8 +48,10 @@ function exactTarget(value: string, operation: string): string {
         : "Vefsafn listings require one exact URL, not a wildcard pattern",
     );
   }
-  const target = normalized.search(/[/?#]/u) === -1 ? `${normalized}/` : normalized;
-  return `http://${target}`;
+  const scheme = /^https?:\/\//iu.exec(normalized)?.[0];
+  const address = scheme ? normalized.slice(scheme.length) : normalized;
+  const target = address.search(/[/?#]/u) === -1 ? `${address}/` : address;
+  return `${scheme ?? "http://"}${target}`;
 }
 
 /**

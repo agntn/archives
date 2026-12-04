@@ -40,6 +40,13 @@ const REPLAY_POLICY = {
   returnRejectedRedirect: true,
 } satisfies FetchBodyPolicy;
 
+/**
+ * Narrows a target to one exact URL; a ported host keeps its scheme.
+ *
+ * @param value - The URL or domain asked for.
+ * @param operation - What the target is for, named in the error.
+ * @returns {string} The URL the index is asked for.
+ */
 function exactTarget(value: string, operation: string): string {
   const normalized = normalizeDomain(value, false).trim();
   if (!normalized) throw new Error(`Webarchiv Österreich ${operation} target must not be empty`);
@@ -50,9 +57,11 @@ function exactTarget(value: string, operation: string): string {
         : "Webarchiv Österreich listings require one exact URL, not a wildcard pattern",
     );
   }
-  const target = normalized.search(/[/?#]/u) === -1 ? `${normalized}/` : normalized;
+  const scheme = /^https?:\/\//iu.exec(normalized)?.[0];
+  const address = scheme ? normalized.slice(scheme.length) : normalized;
+  const target = address.search(/[/?#]/u) === -1 ? `${address}/` : address;
   // The index canonicalizes the scheme, but an HTTPS query can fail upstream.
-  return `http://${target}`;
+  return `${scheme ?? "http://"}${target}`;
 }
 
 function parseCapture(line: string): PywbCapture | undefined {
