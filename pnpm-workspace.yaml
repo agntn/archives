@@ -28,7 +28,7 @@ catalogs:
     ufo: 1.6.4
     zod: 4.6.7
   dev:
-    "@agntn/ox": ^0.1.0
+    "@agntn/ox": 0.1.0
     "@earendil-works/pi-coding-agent": 0.99.2
     "@earendil-works/pi-tui": 1.1.0
     "@iconify-json/lucide": 1.2.157
