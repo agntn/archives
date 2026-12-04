@@ -233,9 +233,10 @@ describe("Memento aggregator", () => {
   it("fails the listing when the caller aborts during the /about read", async () => {
     const controller = new AbortController();
     fetchMock.mockRejectedValueOnce({ status: 404, data: "404 page not found" });
-    rawMock.mockImplementationOnce(async () => {
+    rawMock.mockImplementationOnce(async (_request, init) => {
       controller.abort();
-      throw new DOMException("aborted", "AbortError");
+      init?.signal?.throwIfAborted();
+      return rawResponse("");
     });
 
     const response = await createArchive(createMemento()).snapshots("https://example.com/", {
@@ -243,6 +244,15 @@ describe("Memento aggregator", () => {
     });
 
     expect(response.success).toBe(false);
+  });
+
+  it("keeps timeout: 0 as no deadline on the /about read", async () => {
+    fetchMock.mockRejectedValueOnce({ status: 404, data: "404 page not found" });
+    rawMock.mockResolvedValueOnce(rawResponse(""));
+
+    await createArchive(createMemento()).snapshots("https://example.com/", { timeout: 0 });
+
+    expect(rawMock.mock.calls[0]?.[1]).toMatchObject({ timeout: 0 });
   });
 
   it("leaves /about alone when the TimeMap has mementos", async () => {

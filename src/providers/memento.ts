@@ -117,13 +117,13 @@ async function missMetadata(
   baseURL: string,
   options: Readonly<MementoOptions>,
 ): Promise<Record<string, unknown>> {
-  const { timeout } = options;
+  const timeout = Math.min(options.timeout ?? ABOUT_TIMEOUT, ABOUT_TIMEOUT);
   try {
     const about = await fetchBody(baseURL, "/about", {
       maxBytes: MAX_ABOUT_BYTES,
       retries: 0,
       signal: options.signal,
-      timeout: timeout && timeout < ABOUT_TIMEOUT ? timeout : ABOUT_TIMEOUT,
+      timeout,
     });
     if (about.status !== 200) return { aggregatorMiss: true };
     return { aggregatorMiss: true, failingUpstreams: failingUpstreams(about.text) };
