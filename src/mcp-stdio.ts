@@ -1,7 +1,4 @@
-import {
-  serveStdio as serveEras,
-  type StdioServerHandle,
-} from "@modelcontextprotocol/server/stdio";
+import { serveStdio as serveEras, type StdioServerHandle } from "@agntn/tools/stdio";
 import { createMcpServer } from "./mcp.ts";
 
 /**
