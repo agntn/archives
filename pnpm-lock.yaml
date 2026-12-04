@@ -66,7 +66,7 @@ catalogs:
       version: 4.6.7
   dev:
     '@agntn/ox':
-      specifier: ^0.1.0
+      specifier: 0.1.0
       version: 0.1.0
     '@earendil-works/pi-coding-agent':
       specifier: 0.99.2
