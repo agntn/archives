@@ -336,6 +336,38 @@ describe.skipIf(!existsSync(join(root, "dist/cli.mjs")))(
       await subscription.close();
     });
 
+    it.each(origins)(
+      "keeps a 2026 client on 2026 past a bare notification, from the $from",
+      ({ extra }) => {
+        const meta = {
+          "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+          "io.modelcontextprotocol/clientInfo": { name: "raw", version: "0" },
+          "io.modelcontextprotocol/clientCapabilities": {},
+        };
+        const home = mkdtempSync(join(tmpdir(), "archives-eras-"));
+        onTestFinished(() => {
+          rmSync(home, { recursive: true, force: true });
+        });
+        const { status, stdout } = bin(["mcp"], {
+          env: { HOME: home, ...extra },
+          input: [
+            { jsonrpc: "2.0", id: 1, method: "server/discover", params: { _meta: meta } },
+            { jsonrpc: "2.0", method: "notifications/roots/list_changed", params: {} },
+            { jsonrpc: "2.0", id: 2, method: "tools/list", params: { _meta: meta } },
+          ]
+            .map((message) => `${JSON.stringify(message)}\n`)
+            .join(""),
+        });
+        const replies = stdout
+          .split("\n")
+          .filter(Boolean)
+          .map((line) => JSON.parse(line) as { id?: number; result?: { resultType?: string } });
+
+        expect(status).toBe(0);
+        expect(replies.find((reply) => reply.id === 2)?.result?.resultType).toBe("complete");
+      },
+    );
+
     it("still opens a 2025 client with initialize", async () => {
       const client = await connect("legacy");
       expect(client.getNegotiatedProtocolVersion()).toMatch(/^2025-/u);
