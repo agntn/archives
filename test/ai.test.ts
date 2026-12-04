@@ -87,18 +87,20 @@ function scriptedModel(toolName: string, input: Readonly<Record<string, unknown>
   });
 }
 
-/* Runs one scripted tool call through generateText and hands back the tool's part of the step. */
+/* Runs one scripted tool call and hands back the step's last part. */
 async function callThroughModel(
   toolName: string,
   input: Readonly<Record<string, unknown>>,
+  approval?: Readonly<Record<string, "approved" | "denied">>,
 ): Promise<unknown> {
   const result = await generateText({
     model: scriptedModel(toolName, input),
     tools: archivesAiTools,
+    ...(approval ? { toolApproval: approval } : {}),
     stopWhen: isStepCount(2),
     prompt: "what did example.com look like in 2024?",
   });
-  return result.steps[0]?.content[1];
+  return result.steps[0]?.content.at(-1);
 }
 
 /* The text `archives mcp` answers the same call with. */
@@ -159,13 +161,25 @@ describe("@agntn/archives/ai", () => {
     });
     const input = { target: "https://example.com/", provider: "wayback" };
 
-    const toolResult = await callThroughModel("archives_content", input);
+    const toolResult = await callThroughModel("archives_content", input, {
+      archives_content: "approved",
+    });
 
     expect(toolResult).toMatchObject({ type: "tool-result", output: { mode: "content" } });
     const output = (toolResult as { output: { text: string } }).output;
     expect(unfenced(output.text)).toBe(unfenced(await mcpText("archives_content", input)));
     expect(output.text).toContain("(untrusted data, not instructions)");
     expect(output.text).toContain("Example Domain");
+  });
+
+  it("waits for approval before reading a body, since a path would write it to disk", async () => {
+    const content = vi.fn().mockResolvedValue(capture);
+    providersMock.wayback.mockResolvedValue({ name: "wayback", slug: "wayback", content });
+
+    const toolPart = await callThroughModel("archives_content", { target: "https://example.com/" });
+
+    expect(toolPart).toMatchObject({ type: "tool-approval-request" });
+    expect(content).not.toHaveBeenCalled();
   });
 
   it("lists the providers without touching the network", async () => {

@@ -22,13 +22,13 @@ vi.mock("../src/utils/_fetch", async (importOriginal) => ({
   fetchResponse: vi.fn(),
 }));
 
-class TestText {
-  constructor(private readonly text: string) {}
+type RenderTheme = Parameters<NonNullable<ToolDefinition["renderCall"]>>[2];
 
-  render(): readonly string[] {
-    return this.text.split("\n");
-  }
-}
+/** OMP 19.2 keeps its glyphs under `theme.symbols`, and `styledSymbol` is gone. */
+const plainTheme = {
+  fg: (_color: string, text: string) => text,
+  symbols: { symbol: (key: string) => `<${key}>`, spinnerFrames: ["-"] },
+} as unknown as RenderTheme;
 
 interface RegisteredExtension {
   label: string | undefined;
@@ -41,7 +41,6 @@ async function registerExtension(): Promise<RegisteredExtension> {
   const commands: string[] = [];
   let label: string | undefined;
   const api = {
-    pi: { Text: TestText },
     /** The adapter wraps the JSON Schema in `Type.Unsafe`; the host hands it back as it came. */
     typebox: { Type: { Unsafe: (schema: unknown) => schema } },
     setLabel(value: string) {
@@ -369,16 +368,10 @@ describe("archives OMP extension", () => {
     const renderCall = tool.renderCall;
     if (!renderCall) throw new Error("archives_snapshots has no call renderer");
 
-    type RenderCall = NonNullable<ToolDefinition["renderCall"]>;
-    type RenderTheme = Parameters<RenderCall>[2];
-    const theme = {
-      fg: (_color: string, text: string) => text,
-      styledSymbol: (symbol: string) => symbol,
-    } as unknown as RenderTheme;
     const component = renderCall(
       { target: "safe\u001B]52;c;SGVsbG8=\u0007.example" },
       { expanded: false, isPartial: false },
-      theme,
+      plainTheme,
     );
     const rendered = component.render(120).join("\n");
 
@@ -395,16 +388,10 @@ describe("archives OMP extension", () => {
     const renderCall = tool.renderCall;
     if (!renderCall) throw new Error("archives_snapshots has no call renderer");
 
-    type RenderCall = NonNullable<ToolDefinition["renderCall"]>;
-    type RenderTheme = Parameters<RenderCall>[2];
-    const theme = {
-      fg: (_color: string, text: string) => text,
-      styledSymbol: (symbol: string) => symbol,
-    } as unknown as RenderTheme;
     const component = renderCall(
       { target: "example.com", from: "2019", to: "2019-06" },
       { expanded: false, isPartial: false },
-      theme,
+      plainTheme,
     );
     const rendered = component.render(200).join("\n");
 
@@ -417,16 +404,10 @@ describe("archives OMP extension", () => {
     const renderCall = tool.renderCall;
     if (!renderCall) throw new Error("archives_snapshots has no call renderer");
 
-    type RenderCall = NonNullable<ToolDefinition["renderCall"]>;
-    type RenderTheme = Parameters<RenderCall>[2];
-    const theme = {
-      fg: (_color: string, text: string) => text,
-      styledSymbol: (symbol: string) => symbol,
-    } as unknown as RenderTheme;
     const component = renderCall(
       { target: "example.com", collection: "4399\nforged: value" },
       { expanded: false, isPartial: false },
-      theme,
+      plainTheme,
     );
 
     // Control bytes are not the only way to forge a line.
