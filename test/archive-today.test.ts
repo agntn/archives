@@ -87,6 +87,17 @@ describe("archive.today", () => {
     expect(result.pages.map((page) => page._meta.hash)).toEqual(["20200101030405"]);
   });
 
+  /** The timemap filter matches the target without a scheme, so HTTPS captures stay. */
+  it("keeps HTTPS captures of a ported host asked for without a scheme", async () => {
+    vi.mocked(fetchData).mockResolvedValueOnce(
+      `<http://archive.md/20140101030405/https://example.com:8443/>; rel="memento"; datetime="Wed, 01 Jan 2014 03:04:05 GMT"`,
+    );
+
+    const result = await createArchiveToday().snapshots("example.com:8443");
+
+    expect(result.pages.map((page) => page.url)).toEqual(["https://example.com:8443/"]);
+  });
+
   it("preserves the original and snapshot URLs reported by the timemap", async () => {
     const originalUrl = "http://example.com/path//?next=//cdn.example/";
     const snapshotUrl = `http://archive.md/20140101030405/${originalUrl}`;

@@ -13,7 +13,7 @@ import {
   createErrorResponse,
   createFetchOptions,
   createSuccessResponse,
-  normalizeDomain,
+  cdxTarget,
   parsePywbCaptures,
   preferSameUrl,
   type PywbCapture,
@@ -69,7 +69,7 @@ function page(capture: Readonly<PywbCapture>): ArchivedPage {
 }
 
 function exactContentTarget(url: string): string {
-  const target = normalizeDomain(url, false).trim();
+  const target = cdxTarget(url, false).trim();
   if (!target) throw new Error("OSZK Webarchívum target must not be empty");
   if (target.includes("*")) {
     throw new Error("Reading archived content requires one exact URL, not a wildcard pattern");

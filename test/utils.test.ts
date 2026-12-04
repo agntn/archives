@@ -4,6 +4,7 @@ import {
   createFetchOptions,
   createSuccessResponse,
   mapCdxRows,
+  cdxTarget,
   normalizeDomain,
   processInParallel,
   toErrorMessage,
@@ -130,28 +131,33 @@ describe("normalizeDomain", () => {
     expect(normalizeDomain("http://www.example.com:80/", false)).toBe("www.example.com/");
     expect(normalizeDomain("https://example.com:443/about", false)).toBe("example.com/about");
     expect(normalizeDomain("example.com:80")).toBe("example.com/*");
+    expect(normalizeDomain("http://example.com:8080/", false)).toBe("example.com:8080/");
   });
 
   it("keeps a port the scheme does not imply, which names another site", () => {
-    expect(normalizeDomain("http://example.com:443/", false)).toBe("http://example.com:443/");
-    expect(normalizeDomain("https://example.com:80/", false)).toBe("https://example.com:80/");
-    expect(normalizeDomain("example.com:443", false)).toBe("http://example.com:443");
-  });
-
-  it("keeps the scheme in front of a port, which the index would read as one", () => {
-    expect(normalizeDomain("http://example.com:8080/", false)).toBe("http://example.com:8080/");
-    expect(normalizeDomain("http://example.com:8080/")).toBe("http://example.com:8080/*");
-    expect(normalizeDomain("example.com:8080")).toBe("http://example.com:8080/*");
-    expect(normalizeDomain("HTTPS://example.com:8443/a?b=1")).toBe(
-      "HTTPS://example.com:8443/a?b=1",
-    );
-    expect(normalizeDomain("http://example.com:8080/pages/*")).toBe(
-      "http://example.com:8080/pages/*",
-    );
+    expect(normalizeDomain("http://example.com:443/", false)).toBe("example.com:443/");
+    expect(normalizeDomain("https://example.com:80/", false)).toBe("example.com:80/");
+    expect(normalizeDomain("example.com:443", false)).toBe("example.com:443");
   });
 
   it("keeps a caller-supplied wildcard", () => {
     expect(normalizeDomain("https://example.com/pages/*")).toBe("example.com/pages/*");
+  });
+});
+
+describe("cdxTarget", () => {
+  it("keeps the scheme in front of a port, which the index would read as one", () => {
+    expect(cdxTarget("http://example.com:8080/", false)).toBe("http://example.com:8080/");
+    expect(cdxTarget("http://example.com:8080/")).toBe("http://example.com:8080/*");
+    expect(cdxTarget("example.com:8080")).toBe("http://example.com:8080/*");
+    expect(cdxTarget("HTTPS://example.com:8443/a?b=1")).toBe("HTTPS://example.com:8443/a?b=1");
+    expect(cdxTarget("https://example.com:80/", false)).toBe("https://example.com:80/");
+    expect(cdxTarget("http://example.com:8080/pages/*")).toBe("http://example.com:8080/pages/*");
+  });
+
+  it("leaves a target without a port as normalizeDomain does", () => {
+    expect(cdxTarget("https://example.com/")).toBe("example.com/*");
+    expect(cdxTarget("https://example.com:443/about", false)).toBe("example.com/about");
   });
 });
 

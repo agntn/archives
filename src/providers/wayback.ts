@@ -7,7 +7,7 @@ import type {
 } from "../types.ts";
 import type { WaybackOptions } from "../_providers.ts";
 import {
-  normalizeDomain,
+  cdxTarget,
   createContentErrorResponse,
   createContentResponse,
   createSuccessResponse,
@@ -192,7 +192,7 @@ export class WaybackProvider extends BaseProvider<WaybackOptions> {
   ): Promise<ArchiveContentResponse> {
     try {
       const options = await this.resolveContentOptions(reqOptions);
-      const target = normalizeDomain(url, false);
+      const target = cdxTarget(url, false);
       if (target.includes("*")) {
         throw new Error("Reading archived content requires one exact URL, not a wildcard pattern");
       }
