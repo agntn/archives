@@ -23,6 +23,14 @@ describe("surt", () => {
     ["http://[::1]/x", "::1)/x"],
     ["https://example.com/search?q=hello world", "com,example)/search?q=hello%20world"],
     ["http:////www.vikings.com/", "com,vikings)/"],
+    ["http:////example.com:8080/", "com:8080,example)/"],
+    ["http://example.com/à", "com,example)/%c3%a0"],
+    ["http://010.0.0.1/", "1,0,0,8)/"],
+    ["http://straße.de/", "de,strasse)/"],
+    ["http://example.com:0/", "com,example)/"],
+    ["", "-"],
+    ["filedesc:IA-001.arc", "filedesc:IA-001.arc"],
+    ["filedesc.example.org/x", "org,example,filedesc)/x"],
   ])("keys %s as %s", (url, key) => {
     expect(surt(url)).toBe(key);
   });
