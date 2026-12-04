@@ -497,6 +497,40 @@ describe("Common Crawl with the CDX server down", () => {
     expect(result.error).toContain("ignored the byte range on cluster.idx");
   });
 
+  it("counts only rows inside the window toward the limit", async () => {
+    const result = await createCommonCrawl({ collection: "CC-MAIN-2024-46" }).snapshots(
+      "example.com",
+      { from: "2024-11-01", to: "2024-11-01", limit: 3 },
+    );
+
+    expect(result.pages.map((page) => page.url)).toEqual([
+      "https://www.example.com",
+      "https://example.com",
+      "https://www.example.com/robots.txt",
+    ]);
+  });
+
+  it("refuses an answer the block budget would cut short", async () => {
+    const many = Array.from(
+      { length: 12 },
+      (_, index) =>
+        `com,example)/ 202411${String(index + 10).padStart(2, "0")}000000\tcdx-00064.gz\t0\t${blockA.length}\t${index}`,
+    ).join("\n");
+    vi.mocked(fetchResponse).mockImplementation(async (request, options) => {
+      const range = options?.headers?.range;
+      if (request.endsWith("/cluster.idx")) return ranged(new TextEncoder().encode(many), range);
+      return ranged(files, range);
+    });
+
+    const result = await createCommonCrawl({ collection: "CC-MAIN-2024-46" }).snapshots(
+      "https://example.com/",
+      { order: "newest" },
+    );
+
+    expect(result.success).toBe(false);
+    expect(result.error).toContain("more than 10 blocks");
+  });
+
   it("stops reading the files once the caller aborts", async () => {
     const controller = new AbortController();
     vi.mocked(fetchResponse).mockImplementation(async () => {

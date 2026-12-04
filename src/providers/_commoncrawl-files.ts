@@ -57,6 +57,12 @@ interface KeyRange {
   readonly end: string;
 }
 
+/** Blocks that can hold the range, and whether they cover all of it. */
+interface BlockSpan {
+  readonly blocks: readonly BlockLine[];
+  readonly complete: boolean;
+}
+
 /** A crawl from the collections page, dated by the month in its announcement. */
 export interface CrawlFile {
   readonly name: string;
@@ -82,8 +88,15 @@ export async function readIndexFiles(
   }
   const files = new IndexFiles(`/cc-index/collections/${collection}/indexes`, options);
   const range = surtRange(params.url ?? "");
-  const blocks = await files.blocks(range);
-  return applyQuery(await files.rows(blocks, range, forwardLimit(params)), params);
+  const span = await files.blocks(range);
+  const enough = forwardLimit(params);
+  const rows = await files.rows(span.blocks, { range, keep: inWindow(params) }, enough);
+  if (!span.complete && (params.sort || rows.length < enough)) {
+    throw new Error(
+      `Common Crawl index files hold more than ${MAX_BLOCKS} blocks for ${quote(params.url ?? "")}; narrow the target or the window`,
+    );
+  }
+  return applyQuery(rows, params);
 }
 
 /**
@@ -155,17 +168,23 @@ function limitOf(params: Readonly<Record<string, string>>): number {
   return Number.isFinite(limit) && limit > 0 ? limit : Number.POSITIVE_INFINITY;
 }
 
-/* pywb's order of work: clamp to the window, then reverse, closest or plain limit. */
-function applyQuery(
-  rows: ReadonlyArray<Readonly<Record<string, string>>>,
+/* pywb's clamp to the `from`/`to` window, partial stamps padded to the period they name. */
+function inWindow(
   params: Readonly<Record<string, string>>,
-): Array<Record<string, string>> {
+): (row: Readonly<Record<string, string>>) => boolean {
   const from = params.from ? timestampLowerBound(params.from) : "";
   const to = params.to ? timestampUpperBound(params.to) : "";
-  const kept = rows.filter((row) => {
+  return (row) => {
     const stamp = row.timestamp ?? "";
     return (!from || stamp >= from) && (!to || stamp <= to);
-  });
+  };
+}
+
+/* pywb's order after the clamp: reverse, closest or plain limit. */
+function applyQuery(
+  kept: ReadonlyArray<Readonly<Record<string, string>>>,
+  params: Readonly<Record<string, string>>,
+): Array<Record<string, string>> {
   const limit = limitOf(params);
   if (params.sort === "reverse") return kept.slice(-limit).toReversed();
   if (params.sort === "closest" && params.closest) {
@@ -213,9 +232,9 @@ class IndexFiles {
    * Searches `cluster.idx` by halves for the blocks that can hold keys in the range.
    *
    * @param range - Keys wanted
-   * @returns {Promise<BlockLine[]>} The block before the range, then the ones inside it
+   * @returns {Promise<BlockSpan>} The block before the range, then the ones inside it
    */
-  async blocks(range: KeyRange): Promise<BlockLine[]> {
+  async blocks(range: KeyRange): Promise<BlockSpan> {
     const { size } = await this.slice(0, true);
     let low = 0;
     let high = size;
@@ -229,44 +248,48 @@ class IndexFiles {
   }
 
   /**
-   * Reads the rows in range from the blocks, stopping once `enough` are in.
+   * Reads the rows in range and in the window from the blocks, stopping once `enough` are in.
    *
    * @param blocks - Blocks from {@link blocks}
-   * @param range - Keys wanted
+   * @param query - Keys wanted and the window rows must fall in
+   * @param query.range - Keys wanted
+   * @param query.keep - The window
    * @param enough - Rows after which the rest can stay unread
    * @returns {Promise<Array<Record<string, string>>>} Rows in index order
    */
   async rows(
     blocks: readonly BlockLine[],
-    range: KeyRange,
+    query: Readonly<{ range: KeyRange; keep: (row: Readonly<Record<string, string>>) => boolean }>,
     enough: number,
   ): Promise<Array<Record<string, string>>> {
     const rows: Array<Record<string, string>> = [];
     for (const block of blocks) {
       if (rows.length >= enough) break;
-      rows.push(...(await this.block(block)).flatMap((line) => inRange(line, range)));
+      const lines = await this.block(block);
+      rows.push(...lines.flatMap((line) => inRange(line, query.range)).filter(query.keep));
     }
     return rows;
   }
 
   /* Walks forward from `start` and keeps the last block before the range with those inside it. */
-  private async collect(start: number, range: KeyRange): Promise<BlockLine[]> {
+  private async collect(start: number, range: KeyRange): Promise<BlockSpan> {
     const found: BlockLine[] = [];
     let previous: BlockLine | undefined;
     let position = start;
     let aligned = start === 0;
-    for (let reads = 0; reads < MAX_SLICES && found.length < MAX_BLOCKS; reads++) {
+    for (let reads = 0; reads < MAX_SLICES; reads++) {
       const slice = await this.slice(position, aligned);
       for (const line of slice.lines) {
-        if (line.key >= range.end) return withPrevious(previous, found);
+        if (line.key >= range.end) return withPrevious(previous, found, true);
         if (line.key < range.start) previous = line;
         else found.push(line);
       }
-      if (slice.next >= slice.size) break;
+      if (slice.next >= slice.size) return withPrevious(previous, found, true);
+      if (found.length >= MAX_BLOCKS) break;
       position = slice.next;
       aligned = slice.nextAligned;
     }
-    return withPrevious(previous, found);
+    return withPrevious(previous, found, false);
   }
 
   private async slice(offset: number, aligned: boolean): Promise<IndexSlice> {
@@ -332,8 +355,17 @@ function parseBlockLine(line: string): BlockLine[] {
     : [];
 }
 
-function withPrevious(previous: BlockLine | undefined, found: readonly BlockLine[]): BlockLine[] {
-  return (previous ? [previous, ...found] : [...found]).slice(0, MAX_BLOCKS);
+/* The first `MAX_BLOCKS`, with the block before the range, whose tail can hold its first keys. */
+function withPrevious(
+  previous: BlockLine | undefined,
+  found: readonly BlockLine[],
+  reachedEnd: boolean,
+): BlockSpan {
+  const blocks = previous ? [previous, ...found] : [...found];
+  return {
+    blocks: blocks.slice(0, MAX_BLOCKS),
+    complete: reachedEnd && blocks.length <= MAX_BLOCKS,
+  };
 }
 
 /* One `urlkey timestamp {json}` line as the CDX server's JSON row, when its key is in range. */
