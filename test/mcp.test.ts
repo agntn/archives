@@ -508,6 +508,32 @@ describe("archives MCP server", () => {
     );
   });
 
+  it("hands each listing that goes on to archives_snapshots with its own continue line", async () => {
+    const snapshots = vi.fn((target: string) =>
+      Promise.resolve<ArchiveResponse>(
+        target === "a.example"
+          ? {
+              ...success([page()]),
+              _meta: { source: "wayback", provider: "wayback", cursor: "eyJ2IjoxfQ" },
+            }
+          : success([page()]),
+      ),
+    );
+    providersMock.wayback.mockResolvedValue({ name: "wayback", slug: "wayback", snapshots });
+    const client = await connectTestClient();
+
+    const response = await client.callTool({
+      name: "archives_snapshots_many",
+      arguments: { targets: ["a.example", "b.example"], provider: "wayback" },
+    });
+
+    const [first = "", second = ""] = text(response.content).split("\n\n[provider=wayback]");
+    expect(first.split("\n").at(-1)).toBe(
+      'continue: target="a.example"; provider=wayback; limit=10; cursor=eyJ2IjoxfQ',
+    );
+    expect(second).not.toContain("continue:");
+  });
+
   it.each([
     [{ target: "example.com", cursor: "e30" }, "cursor continues Wayback listings only"],
     [

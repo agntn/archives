@@ -534,10 +534,10 @@ export async function snapshotManyArchives(
         type: "text",
         text: answers
           .map(({ target, response }) =>
-            withHeader(
-              buildSnapshotHeader(provider, target, response, options),
-              formatSnapshots(response),
-            ),
+            withHeader(buildSnapshotHeader(provider, target, response, options), [
+              ...formatSnapshots(response),
+              ...snapshotContinueLines(snapshotContinuation(target, response, options)),
+            ]),
           )
           .join("\n\n"),
       },
