@@ -77,11 +77,11 @@ const { targets, target, index, paused, current, content, diff, step } = useLand
     </section>
 
     <LandingFeature
-      title="Four tools over MCP"
+      title="Five tools over MCP"
       to="/guide/agents"
       link="MCP server and extensions"
       :checks="[
-        'archives_snapshots, archives_content, archives_diff and archives_providers on every surface',
+        'archives_snapshots, archives_snapshots_many, archives_content, archives_diff and archives_providers on every agent surface',
         'The text carries the whole answer: provider, dates, URLs and who could not answer',
         'Archived bodies are fenced as untrusted data, never as instructions',
       ]"

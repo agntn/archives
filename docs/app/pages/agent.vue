@@ -5,7 +5,7 @@ import { PROVIDERS } from "../utils/providers";
 definePageMeta({ layout: "default" });
 useSeoMeta({
   title: "Agent console · @agntn/archives",
-  description: "Run the four archive tools exactly as an MCP client would, and copy the call.",
+  description: "Run four archive tools exactly as an MCP client would, and copy the call.",
 });
 
 const route = useRoute();
@@ -35,7 +35,7 @@ const args = reactive({
   context: 3,
 });
 
-/** The four tools as tabs, in the order the MCP server lists them. */
+/** Every tool but archives_snapshots_many as a tab, in the order the MCP server lists them. */
 const TOOL_ICONS: Record<Tool, string> = {
   snapshots: "i-lucide-history",
   content: "i-lucide-file-text",

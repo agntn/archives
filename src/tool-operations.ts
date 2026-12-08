@@ -101,6 +101,7 @@ export {
   SNAPSHOT_FROM_HINT,
   SNAPSHOT_ORDER_HINT,
   SNAPSHOT_TARGET_HINT,
+  SNAPSHOT_TARGETS_HINT,
   SNAPSHOT_TO_HINT,
 } from "./tool-contract.ts";
 export type { ContentFormat, ProviderInput, ProviderName } from "./tool-contract.ts";
@@ -191,24 +192,22 @@ export interface SnapshotDetails {
   response: ArchiveResponse;
 }
 
-/** Snapshot arguments as the tools take them: one target or a batch. */
-export type SnapshotBatchParams = Omit<SnapshotParams, "target"> & {
-  target: string | readonly string[];
+/** Arguments of archives_snapshots_many: the targets plus the options they all share. */
+export type SnapshotManyParams = Omit<SnapshotParams, "target"> & {
+  targets: readonly string[];
 };
 
-/** One target's answer in a batch. */
-export interface SnapshotBatchItem {
-  target: string;
-  count: number;
-  response: ArchiveResponse;
-}
+/** One target's answer: its listing, or why no provider gave one. */
+export type SnapshotManyItem =
+  | { target: string; result: { count: number; response: ArchiveResponse } }
+  | { target: string; error: string };
 
-/** A batch lookup: shared provider and options, one item per target in input order. */
-export interface SnapshotBatchDetails {
-  mode: "snapshots-batch";
+/** A lookup of several targets: shared provider and options, one item per target in input order. */
+export interface SnapshotManyDetails {
+  mode: "snapshots-many";
   provider: ProviderName;
   options: RedactedSnapshotOptions;
-  items: SnapshotBatchItem[];
+  items: SnapshotManyItem[];
 }
 
 /** Arguments of the content tool, shared by every surface's schema. */
@@ -364,6 +363,11 @@ export async function snapshotArchives(
   if (target.length > MAX_TARGET_LENGTH) {
     throw new ToolInputError([`Target must be at most ${MAX_TARGET_LENGTH} characters`]);
   }
+  if (isTargetList(target)) {
+    throw new ToolInputError([
+      "target takes one domain or URL, not a list; archives_snapshots_many looks up several",
+    ]);
+  }
 
   const provider = normalizeProvider(params.provider);
   checkOrder(target, params.order);
@@ -474,33 +478,26 @@ function snapshotContinueLines(continuation: Readonly<SnapshotContinuation> | un
 }
 
 /**
- * Looks up snapshots for one target or a batch of them, as the snapshot tool does.
+ * Looks up snapshots for several targets, as archives_snapshots_many does.
  *
- * A single target answers exactly like {@link snapshotArchives}. A batch shares one
- * provider and one set of options, keeps provider requests within `concurrency`, and
- * answers with one block per target in input order, so a target no provider
- * answered costs its own block and not the call. The call is marked failed only
- * when no target got an answer.
+ * The targets share one provider and one set of options, keep provider requests within
+ * `concurrency`, and answer with one block per target in input order. A target no provider
+ * answered becomes an item with its error, not a failed call; the call fails only when every
+ * target did.
  *
- * @param params - Tool arguments; `target` is a domain or URL, or a list of up to
- *   {@link MAX_SNAPSHOT_TARGETS} of them
+ * @param params - Tool arguments; `targets` holds up to {@link MAX_SNAPSHOT_TARGETS} domains or URLs
  * @param signal - Signal.
- * @returns {Promise<ToolResult<SnapshotDetails | SnapshotBatchDetails>>} Rendered blocks plus the raw responses
- * @throws {Error} When a target is empty, the batch is empty or too long, the provider is unknown, its prerequisites are missing, or the window is inverted
+ * @returns {Promise<ToolResult<SnapshotManyDetails>>} Rendered blocks plus one item per target
+ * @throws {Error} When the list is empty or too long, a target is empty, the provider is unknown, its prerequisites are missing, or the window is inverted
  */
-export async function snapshotBatchArchives(
-  params: Readonly<SnapshotBatchParams>,
+export async function snapshotManyArchives(
+  params: Readonly<SnapshotManyParams>,
   signal?: Readonly<AbortSignal>,
-): Promise<ToolResult<SnapshotDetails | SnapshotBatchDetails>> {
-  const requested = serializedTargets(params.target);
-  if (typeof requested === "string") {
-    return snapshotArchives({ ...params, target: requested }, signal);
-  }
-
-  const targets = validateSnapshotTargets(requested);
+): Promise<ToolResult<SnapshotManyDetails>> {
+  const targets = validateSnapshotTargets(params.targets);
   if (params.cursor !== undefined) {
     throw new ToolInputError([
-      "cursor continues one listing; pass the target it came with, not a list",
+      "cursor continues one listing; pass it to archives_snapshots with the target it came with",
     ]);
   }
   const provider = normalizeProvider(params.provider);
@@ -521,58 +518,78 @@ export async function snapshotBatchArchives(
     targets,
     (target) =>
       archive.snapshots(target, options).then(
-        (response): SnapshotBatchItem => ({ target, count: response.pages.length, response }),
+        (response) => ({ target, response }),
         (error: unknown) => ({ error }),
       ),
     { concurrency: targetConcurrency },
   );
-  const items = settled.map((item) => {
-    if ("error" in item) throw item.error;
-    return item;
+  const answers = settled.map((answer) => {
+    if ("error" in answer) throw answer.error;
+    return answer;
   });
 
   return {
     content: [
       {
         type: "text",
-        text: items
-          .map((item) =>
+        text: answers
+          .map(({ target, response }) =>
             withHeader(
-              buildSnapshotHeader(provider, item.target, item.response, options),
-              formatSnapshots(item.response),
+              buildSnapshotHeader(provider, target, response, options),
+              formatSnapshots(response),
             ),
           )
           .join("\n\n"),
       },
     ],
-    // One target down is its own block; only a batch where nothing answered failed.
-    ...(items.some((item) => item.response.success) ? {} : { isError: true }),
+    // One target down is its own item; only a call where nothing answered failed.
+    ...(answers.some(({ response }) => response.success) ? {} : { isError: true }),
     details: {
-      mode: "snapshots-batch",
+      mode: "snapshots-many",
       provider,
       options: redactOptions(options),
-      items: items.map((item) => ({ ...item, response: sanitizeResponse(item.response) })),
+      items: answers.map(({ target, response }) => snapshotManyItem(target, response)),
     },
   };
 }
 
-/*
- * Some hosts send a list argument as its JSON text, which would otherwise be
- * looked up as one literal target. Only a JSON array of strings becomes a batch.
+/**
+ * One target's item: a listing when some provider answered, its error when none did.
+ * @param target - Looked-up target
+ * @param response - What the providers returned for it
+ * @returns {SnapshotManyItem} The item
  */
-function serializedTargets(target: string | readonly string[]): string | readonly string[] {
-  if (typeof target !== "string") return target;
-  const trimmed = target.trim();
-  if (!trimmed.startsWith("[")) return target;
-  let parsed: unknown;
+function snapshotManyItem(target: string, response: ArchiveResponse): SnapshotManyItem {
+  if (!response.success) return { target, error: snapshotFailure(response) };
+  return { target, result: { count: response.pages.length, response: sanitizeResponse(response) } };
+}
+
+/**
+ * Why no provider answered, from every reason the response names.
+ * @param response - A failed listing
+ * @returns {string} The reasons on one line
+ */
+function snapshotFailure(response: ArchiveResponse): string {
+  const reasons = new Set(
+    [...providerErrors(response), response.error, response.unsupportedReason].filter(
+      (reason): reason is string => typeof reason === "string" && reason !== "",
+    ),
+  );
+  return reasons.size > 0 ? [...reasons].join("; ") : "No provider answered";
+}
+
+/*
+ * A list in archives_snapshots' target, the way the tool used to take several, would
+ * otherwise be looked up as one literal target. Only a JSON array of strings counts.
+ */
+function isTargetList(target: string): boolean {
+  if (!target.startsWith("[")) return false;
   try {
-    parsed = JSON.parse(trimmed);
+    const parsed: unknown = JSON.parse(target);
+    return Array.isArray(parsed) && parsed.every((item) => typeof item === "string");
   } catch {
-    return target;
+    return false;
   }
-  return Array.isArray(parsed) && parsed.every((item): item is string => typeof item === "string")
-    ? parsed
-    : target;
 }
 
 function validateSnapshotTargets(targets: readonly string[]): string[] {

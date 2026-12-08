@@ -91,11 +91,11 @@ npx @agntn/archives snapshots example.com --provider wayback --limit 3
    200 · text/html · 522 B record · digest EF7YLJGKQUMLJFP3F7A7LBALC65T5W2O
 ```
 
-Same digest in 2003 and 2004. A whole year online and not one byte moved. Every tool is a command here, and its flags come straight from the schema. So `--help` can't drift from what the tool takes. Want data instead of text? Add `--json`.
+Same digest in 2003 and 2004. A whole year online and not one byte moved. Four of the tools are commands here, and their flags come straight from the schema. So `--help` can't drift from what they take. For several pages, run `snapshots` once per page. Want data instead of text? Add `--json`.
 
 | Command                          | What it does                                             |
 | -------------------------------- | -------------------------------------------------------- |
-| `snapshots <target>`             | Lists captures. A JSON list looks up several at once     |
+| `snapshots <target>`             | Lists captures for one domain or URL                     |
 | `content <target>`               | Reads a capture. `--path` saves it, `--headers` dates it |
 | `diff <target> <before> <after>` | Compares two captures from one archive                   |
 | `providers`                      | Lists the providers and whether Perma.cc has a key       |
@@ -190,11 +190,11 @@ pi install git:github.com/agntn/archives
 }
 ```
 
-Four tools: snapshots, content, diff and providers. Only content writes, and only when you give it a `path`. That file stays inside `ARCHIVES_CAPTURE_DIR`, or the working directory without it. An archived body comes back fenced as untrusted data. It's a recording of a web page, not a message for the model. The Perma.cc key lives in `PERMA_CC_API_KEY`, never in a tool argument.
+Five tools: `archives_snapshots`, `archives_snapshots_many`, `archives_content`, `archives_diff` and `archives_providers`. Only content writes, and only when you give it a `path`. That file stays inside `ARCHIVES_CAPTURE_DIR`, or the working directory without it. An archived body comes back fenced as untrusted data. It's a recording of a web page, not a message for the model. The Perma.cc key lives in `PERMA_CC_API_KEY`, never in a tool argument.
 
 One thing to know. `archives mcp` reads its config from your home directory, not from the project your client has open. Browsing someone's repo shouldn't run their `archives.config.ts`. [Agents guide](https://archives.agntn.dev/guide/agents).
 
-Can't install anything? The docs site runs the same four tools at [archives.agntn.dev/mcp](https://archives.agntn.dev/guide/agents#remote-mcp):
+Can't install anything? The docs site serves the same five tools at [archives.agntn.dev/mcp](https://archives.agntn.dev/guide/agents#remote-mcp):
 
 ```bash
 claude mcp add --transport http archives https://archives.agntn.dev/mcp
@@ -206,7 +206,7 @@ The docs site also has the [Evidence Room](https://archives.agntn.dev/evidence),
 
 ### AI SDK
 
-Give your model four archive tools in one line.
+Give your model five archive tools in one line.
 
 ```bash
 pnpm add @agntn/archives ai @ai-sdk/anthropic

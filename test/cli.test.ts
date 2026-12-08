@@ -223,6 +223,7 @@ describe.skipIf(!existsSync(join(root, "dist/cli.mjs")))("archives commands", ()
     for (const command of ["snapshots", "content", "diff", "providers", "mcp"]) {
       expect(stdout).toMatch(new RegExp(`^ {2}${command} `, "mu"));
     }
+    expect(stdout).not.toMatch(/snapshots[-_]many/u);
   });
 
   it("takes a snapshot target as a plain word, not JSON", () => {
@@ -297,7 +298,13 @@ describe.skipIf(!existsSync(join(root, "dist/cli.mjs")))("archives mcp config", 
 describe.skipIf(!existsSync(join(root, "dist/cli.mjs")))(
   "archives mcp across protocol eras",
   () => {
-    const tools = ["archives_snapshots", "archives_content", "archives_diff", "archives_providers"];
+    const tools = [
+      "archives_snapshots",
+      "archives_snapshots_many",
+      "archives_content",
+      "archives_diff",
+      "archives_providers",
+    ];
     const origins = [
       ...(stripsTypes ? [{ from: "source", extra: {} }] : []),
       { from: "bundle", extra: { ARCHIVES_DIST: "1" } },
