@@ -50,10 +50,12 @@ export type ContentHeaders = (typeof CONTENT_HEADERS)[number];
 
 export const CONTENT_HEADERS_HINT = `Origin response headers the archive kept with the capture, such as Last-Modified and ETag. "include" prints them above the body; "only" prints them and leaves the body unread. Omit for no headers.`;
 
-/** Most targets one snapshot call looks up, the batch cap agntn/web uses too. */
+/** Most targets one archives_snapshots_many call looks up, the batch cap agntn/web uses too. */
 export const MAX_SNAPSHOT_TARGETS = 10;
 
-export const SNAPSHOT_TARGET_HINT = `Domain or URL to search for archived snapshots, or a list of up to ${MAX_SNAPSHOT_TARGETS} of them looked up with the same options.`;
+export const SNAPSHOT_TARGET_HINT = "Domain or URL to search for archived snapshots.";
+
+export const SNAPSHOT_TARGETS_HINT = `Domains or URLs to search for archived snapshots, up to ${MAX_SNAPSHOT_TARGETS}, each looked up with the same options.`;
 
 export const SNAPSHOT_FROM_HINT = `Earliest capture to list, as archive digits (YYYY through YYYYMMDDhhmmss) or an ISO 8601 date. Inclusive; a partial stamp starts the window at the beginning of the period it names.`;
 

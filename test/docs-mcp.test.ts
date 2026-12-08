@@ -148,14 +148,14 @@ describe("docs MCP tools", () => {
     expect(limiter.spent).toBe(0);
 
     await client.callTool({
-      name: "archives_snapshots",
-      arguments: { target: ["a.example", "b.example", "c.example"], provider: "wayback" },
+      name: "archives_snapshots_many",
+      arguments: { targets: ["a.example", "b.example", "c.example"], provider: "wayback" },
     });
     expect(limiter.spent).toBe(3);
 
     const junk = await client.callTool({
-      name: "archives_snapshots",
-      arguments: { target: Array.from({ length: 5000 }, () => "a.example") },
+      name: "archives_snapshots_many",
+      arguments: { targets: Array.from({ length: 5000 }, () => "a.example") },
     });
     expect(junk.isError).toBe(true);
     expect(limiter.spent).toBe(3);

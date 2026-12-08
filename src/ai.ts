@@ -7,6 +7,7 @@ import { archivesTools } from "./tools.ts";
 /** The name each archive tool answers to, the same on every host. */
 export type ArchivesToolName =
   | "archives_snapshots"
+  | "archives_snapshots_many"
   | "archives_content"
   | "archives_diff"
   | "archives_providers";

@@ -9,7 +9,7 @@ import {
   MAX_CONTENT_OFFSET,
   MAX_DIFF_OFFSET,
   diffArchives,
-  snapshotBatchArchives,
+  snapshotManyArchives,
 } from "../src/tool-operations";
 import type {
   ArchiveContentResponse,
@@ -196,15 +196,20 @@ describe("archives MCP server", () => {
 
     expect(response.tools.map((tool) => tool.name)).toEqual([
       "archives_snapshots",
+      "archives_snapshots_many",
       "archives_content",
       "archives_diff",
       "archives_providers",
     ]);
     const snapshots = itemAt(response.tools, 0);
-    const content = itemAt(response.tools, 1);
-    const diff = itemAt(response.tools, 2);
-    const providers = itemAt(response.tools, 3);
+    const snapshotsMany = itemAt(response.tools, 1);
+    const content = itemAt(response.tools, 2);
+    const diff = itemAt(response.tools, 3);
+    const providers = itemAt(response.tools, 4);
     expect(snapshots.inputSchema).toMatchObject({ type: "object", required: ["target"] });
+    expect(snapshotsMany.inputSchema).toMatchObject({ type: "object", required: ["targets"] });
+    expect(snapshotsMany.inputSchema.properties).not.toHaveProperty("cursor");
+    expect(snapshotsMany.annotations).toMatchObject({ readOnlyHint: true, openWorldHint: true });
     expect(snapshots.annotations).toMatchObject({
       readOnlyHint: true,
       openWorldHint: true,
@@ -503,13 +508,38 @@ describe("archives MCP server", () => {
     );
   });
 
+  it("hands each listing that goes on to archives_snapshots with its own continue line", async () => {
+    const snapshots = vi.fn((target: string) =>
+      Promise.resolve<ArchiveResponse>(
+        target === "a.example"
+          ? {
+              ...success([page()]),
+              _meta: { source: "wayback", provider: "wayback", cursor: "eyJ2IjoxfQ" },
+            }
+          : success([page()]),
+      ),
+    );
+    providersMock.wayback.mockResolvedValue({ name: "wayback", slug: "wayback", snapshots });
+    const client = await connectTestClient();
+
+    const response = await client.callTool({
+      name: "archives_snapshots_many",
+      arguments: { targets: ["a.example", "b.example"], provider: "wayback" },
+    });
+
+    const [first = "", second = ""] = text(response.content).split("\n\n[provider=wayback]");
+    expect(first.split("\n").at(-1)).toBe(
+      'continue: target="a.example"; provider=wayback; limit=10; cursor=eyJ2IjoxfQ',
+    );
+    expect(second).not.toContain("continue:");
+  });
+
   it.each([
     [{ target: "example.com", cursor: "e30" }, "cursor continues Wayback listings only"],
     [
       { target: "https://example.com/", provider: "wayback", order: "newest", cursor: "e30" },
       "cursor only continues a listing oldest first",
     ],
-    [{ target: ["a.example", "b.example"], provider: "wayback", cursor: "e30" }, "not a list"],
   ])("refuses a cursor it can't continue: %j", async (args, message) => {
     const client = await connectTestClient();
 
@@ -538,7 +568,7 @@ describe("archives MCP server", () => {
   /** A host that skips the schema still meets the same refusal in the executor. */
   it("refuses an unknown order without the schema in front of it", async () => {
     await expect(
-      snapshotBatchArchives({ target: "https://example.com/about", order: "latest" }),
+      snapshotManyArchives({ targets: ["https://example.com/about"], order: "latest" }),
     ).rejects.toThrow('Unknown order "latest". Available: newest, oldest.');
     expect(providersMock.wayback).not.toHaveBeenCalled();
   });
@@ -709,8 +739,8 @@ describe("archives MCP server", () => {
     const client = await connectTestClient();
 
     const response = await client.callTool({
-      name: "archives_snapshots",
-      arguments: { target: ["example.com", " example.org ", "example.net"], provider: "wayback" },
+      name: "archives_snapshots_many",
+      arguments: { targets: ["example.com", " example.org ", "example.net"], provider: "wayback" },
     });
 
     // One target down is its own block, not a failed call.
@@ -739,8 +769,8 @@ describe("archives MCP server", () => {
     const client = await connectTestClient();
 
     const response = await client.callTool({
-      name: "archives_snapshots",
-      arguments: { target: ["bad.example", "example.com"], provider: "wayback" },
+      name: "archives_snapshots_many",
+      arguments: { targets: ["bad.example", "example.com"], provider: "wayback" },
     });
 
     expect(response.isError).toBeUndefined();
@@ -757,9 +787,9 @@ describe("archives MCP server", () => {
     const client = await connectTestClient();
 
     const response = await client.callTool({
-      name: "archives_snapshots",
+      name: "archives_snapshots_many",
       arguments: {
-        target: ["example.com", "example.org"],
+        targets: ["example.com", "example.org"],
         provider: "wayback",
         from: "2020",
         to: "2019",
@@ -781,28 +811,33 @@ describe("archives MCP server", () => {
     const client = await connectTestClient();
 
     const response = await client.callTool({
-      name: "archives_snapshots",
-      arguments: { target: ["example.com", "example.org"], provider: "wayback" },
+      name: "archives_snapshots_many",
+      arguments: { targets: ["example.com", "example.org"], provider: "wayback" },
     });
 
     expect(response.isError).toBe(true);
     expect(text(response.content).match(/HTTP 503/g)).toHaveLength(4);
   });
 
-  it("reads a batch a host sent as JSON text", async () => {
-    const snapshots = vi
-      .fn<(target: string) => Promise<ArchiveResponse>>()
-      .mockResolvedValue(success([page()]));
-    providersMock.wayback.mockResolvedValue({ name: "wayback", slug: "wayback", snapshots });
+  it("takes one target and points a list at archives_snapshots_many", async () => {
     const client = await connectTestClient();
 
-    const response = await client.callTool({
+    const array = await client.callTool({
+      name: "archives_snapshots",
+      arguments: { target: ["example.com", "example.org"], provider: "wayback" },
+    });
+    const serialized = await client.callTool({
       name: "archives_snapshots",
       arguments: { target: '["example.com","example.org"]', provider: "wayback" },
     });
 
-    expect(response.isError).toBeUndefined();
-    expect(snapshots.mock.calls.map(([target]) => target)).toEqual(["example.com", "example.org"]);
+    expect(array.isError).toBe(true);
+    expect(text(array.content)).toContain("Invalid arguments at /target");
+    expect(serialized.isError).toBe(true);
+    expect(text(serialized.content)).toBe(
+      "target takes one domain or URL, not a list; archives_snapshots_many looks up several",
+    );
+    expect(providersMock.wayback).not.toHaveBeenCalled();
   });
 
   it("runs the batch no wider than the requested concurrency", async () => {
@@ -820,8 +855,8 @@ describe("archives MCP server", () => {
 
     const targets = ["a.example", "b.example", "c.example", "d.example", "e.example"];
     const response = await client.callTool({
-      name: "archives_snapshots",
-      arguments: { target: targets, provider: "wayback", concurrency: 2 },
+      name: "archives_snapshots_many",
+      arguments: { targets, provider: "wayback", concurrency: 2 },
     });
 
     expect(response.isError).toBeUndefined();
@@ -845,8 +880,8 @@ describe("archives MCP server", () => {
 
     const targets = ["a.example", "b.example", "c.example", "d.example"];
     const response = await client.callTool({
-      name: "archives_snapshots",
-      arguments: { target: targets, concurrency: 3 },
+      name: "archives_snapshots_many",
+      arguments: { targets, concurrency: 3 },
     });
 
     expect(response.isError).toBeUndefined();
@@ -855,34 +890,21 @@ describe("archives MCP server", () => {
     expect(widest).toBe(3);
   });
 
-  it("rejects a batch that is empty, too long or holds a blank target", async () => {
+  it("rejects a list that is empty, too long or holds a blank target", async () => {
     const client = await connectTestClient();
+    const call = (targets: readonly string[]) =>
+      client.callTool({ name: "archives_snapshots_many", arguments: { targets } });
 
-    const tooLong = await client.callTool({
-      name: "archives_snapshots",
-      arguments: { target: Array.from({ length: 11 }, (_, index) => `${index}.example`) },
-    });
-    const empty = await client.callTool({
-      name: "archives_snapshots",
-      arguments: { target: [] },
-    });
-    const blank = await client.callTool({
-      name: "archives_snapshots",
-      arguments: { target: ["example.com", "  "] },
-    });
-    const serializedTooLong = await client.callTool({
-      name: "archives_snapshots",
-      arguments: { target: JSON.stringify(Array.from({ length: 11 }, (_, index) => `${index}.x`)) },
-    });
+    const tooLong = await call(Array.from({ length: 11 }, (_, index) => `${index}.example`));
+    const empty = await call([]);
+    const blank = await call(["example.com", "  "]);
 
     expect(tooLong.isError).toBe(true);
-    expect(text(tooLong.content)).toContain("Invalid arguments at /target");
+    expect(text(tooLong.content)).toContain("Invalid arguments at /targets");
     expect(empty.isError).toBe(true);
-    expect(text(empty.content)).toContain("Invalid arguments at /target");
+    expect(text(empty.content)).toContain("Invalid arguments at /targets");
     expect(blank.isError).toBe(true);
     expect(text(blank.content)).toContain("Target 2 cannot be empty");
-    expect(serializedTooLong.isError).toBe(true);
-    expect(text(serializedTooLong.content)).toContain("at most 10 entries");
     expect(providersMock.all).not.toHaveBeenCalled();
   });
 
@@ -1157,9 +1179,9 @@ describe("archives MCP server", () => {
       /^Window is inverted: from "2020" is later than to "2010"$/u,
     ],
     [
-      "archives_snapshots",
+      "archives_snapshots_many",
       {
-        target: ["https://example.com/about", "example.org"],
+        targets: ["https://example.com/about", "example.org"],
         provider: "wayback",
         order: "newest",
       },

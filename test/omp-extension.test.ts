@@ -14,6 +14,7 @@ import {
   MAX_SNAPSHOT_TARGETS,
   PROVIDER_INPUTS,
   SNAPSHOT_TARGET_HINT,
+  SNAPSHOT_TARGETS_HINT,
 } from "../src/tool-operations";
 
 vi.mock("../src/utils/_fetch", async (importOriginal) => ({
@@ -87,6 +88,7 @@ describe("archives OMP extension", () => {
     expect(label).toBe("Archives");
     expect([...tools.keys()]).toEqual([
       "archives_snapshots",
+      "archives_snapshots_many",
       "archives_content",
       "archives_diff",
       "archives_providers",
@@ -94,6 +96,7 @@ describe("archives OMP extension", () => {
     expect(commands).toEqual(["archive", "archive-providers"]);
     expect(Object.fromEntries([...tools].map(([name, tool]) => [name, tool.approval]))).toEqual({
       archives_snapshots: "read",
+      archives_snapshots_many: "read",
       archives_content: "write",
       archives_diff: "read",
       archives_providers: "read",
@@ -218,16 +221,20 @@ describe("archives OMP extension", () => {
     expect(accepts(tool, { target: "example.com", provider: "waybackmachine" })).toBe(false);
   });
 
-  it("takes a batch of targets up to the shared executor cap", async () => {
-    const tool = requireTool((await registerExtension()).tools, "archives_snapshots");
-    const properties = schemaProperties(tool);
-    const batch = (length: number) => Array.from({ length }, (_, index) => `${index}.example`);
+  it("takes one target, and a list of them up to the shared executor cap in the _many tool", async () => {
+    const { tools } = await registerExtension();
+    const single = requireTool(tools, "archives_snapshots");
+    const many = requireTool(tools, "archives_snapshots_many");
+    const list = (length: number) => Array.from({ length }, (_, index) => `${index}.example`);
 
-    expect(properties["target"]?.["description"]).toBe(SNAPSHOT_TARGET_HINT);
-    expect(accepts(tool, { target: batch(MAX_SNAPSHOT_TARGETS) })).toBe(true);
-    expect(accepts(tool, { target: batch(MAX_SNAPSHOT_TARGETS + 1) })).toBe(false);
-    expect(accepts(tool, { target: [] })).toBe(false);
-    expect(accepts(tool, { target: ["example.com", ""] })).toBe(false);
+    expect(schemaProperties(single)["target"]?.["description"]).toBe(SNAPSHOT_TARGET_HINT);
+    expect(accepts(single, { target: list(2) })).toBe(false);
+    expect(schemaProperties(many)["targets"]?.["description"]).toBe(SNAPSHOT_TARGETS_HINT);
+    expect(accepts(many, { targets: list(MAX_SNAPSHOT_TARGETS) })).toBe(true);
+    expect(accepts(many, { targets: list(MAX_SNAPSHOT_TARGETS + 1) })).toBe(false);
+    expect(accepts(many, { targets: [] })).toBe(false);
+    expect(accepts(many, { targets: ["example.com", ""] })).toBe(false);
+    expect(accepts(many, { targets: ["example.com"], cursor: "abc" })).toBe(false);
   });
 
   it("answers a batch with one block per target", async () => {
@@ -237,11 +244,11 @@ describe("archives OMP extension", () => {
         ["https://example.com/", "20200101000000", "200"],
       ])
       .mockResolvedValueOnce([["original", "timestamp", "statuscode"]]);
-    const tool = requireTool((await registerExtension()).tools, "archives_snapshots");
+    const tool = requireTool((await registerExtension()).tools, "archives_snapshots_many");
 
     const result = await tool.execute(
       "test",
-      { target: ["example.com", "example.org"], provider: "wayback", concurrency: 1 },
+      { targets: ["example.com", "example.org"], provider: "wayback", concurrency: 1 },
       undefined,
       undefined,
       unusedContext,

@@ -25,6 +25,7 @@ import {
   PROVIDER_INPUTS,
   SNAPSHOT_FROM_HINT,
   SNAPSHOT_TARGET_HINT,
+  SNAPSHOT_TARGETS_HINT,
   SNAPSHOT_TO_HINT,
   normalizeFormat,
   normalizeProvider,
@@ -197,6 +198,7 @@ describe("Pi extension", () => {
 
     expect([...runtime.tools.keys()]).toEqual([
       "archives_snapshots",
+      "archives_snapshots_many",
       "archives_content",
       "archives_diff",
       "archives_providers",
@@ -435,25 +437,28 @@ describe("Pi extension", () => {
           : { success: true, pages: [], _meta: { provider: "wayback" } },
       ),
     );
-    const tool = getExecutableTool((await loadExtension()).tools, "archives_snapshots");
+    const tool = getExecutableTool((await loadExtension()).tools, "archives_snapshots_many");
 
     const mixed = await tool.execute(
       "test",
-      { target: ["example.com", "down.example"], provider: "wayback" },
+      { targets: ["example.com", "down.example"], provider: "wayback" },
       undefined,
       undefined,
       {} as ExtensionContext,
     );
     expect(mixed.details).toMatchObject({
-      mode: "snapshots-batch",
-      items: [{ target: "example.com" }, { target: "down.example" }],
+      mode: "snapshots-many",
+      items: [
+        { target: "example.com", result: { count: 0 } },
+        { target: "down.example", error: "HTTP 503" },
+      ],
     });
 
     expect(mixed.isError).toBeFalsy();
 
     const failed = await tool.execute(
       "test",
-      { target: ["down.example", "down.example"], provider: "wayback" },
+      { targets: ["down.example", "down.example"], provider: "wayback" },
       undefined,
       undefined,
       {} as ExtensionContext,
@@ -479,10 +484,19 @@ describe("Pi extension", () => {
       "timeout",
       "retries",
     ]);
-    expect(properties["target"]?.["description"]).toBe(SNAPSHOT_TARGET_HINT);
-    expect(properties["target"]?.["anyOf"]).toContainEqual(
-      objectContaining({ type: "array", minItems: 1, maxItems: MAX_SNAPSHOT_TARGETS }),
-    );
+    expect(properties["target"]).toMatchObject({
+      type: "string",
+      description: SNAPSHOT_TARGET_HINT,
+    });
+    const many = getExecutableTool((await loadExtension()).tools, "archives_snapshots_many");
+    const manyProperties = many.parameters.properties as Record<string, Record<string, unknown>>;
+    expect(manyProperties["targets"]).toMatchObject({
+      type: "array",
+      description: SNAPSHOT_TARGETS_HINT,
+      minItems: 1,
+      maxItems: MAX_SNAPSHOT_TARGETS,
+      items: objectContaining({ type: "string", minLength: 1 }),
+    });
     expect(properties["provider"]?.["description"]).toBe(PROVIDER_HINT);
     expect(properties["from"]?.["description"]).toBe(SNAPSHOT_FROM_HINT);
     expect(properties["to"]?.["description"]).toBe(SNAPSHOT_TO_HINT);
@@ -561,11 +575,7 @@ describe("Pi extension", () => {
     const tool = getExecutableTool((await loadExtension()).tools, "archives_snapshots");
     const properties = tool.parameters.properties as Record<string, Record<string, unknown>>;
     expect(properties["limit"]?.["type"]).toBe("integer");
-    // A lone target and every batch entry alike.
-    expect(properties["target"]?.["anyOf"]).toEqual([
-      objectContaining({ type: "string", minLength: 1 }),
-      objectContaining({ items: objectContaining({ type: "string", minLength: 1 }) }),
-    ]);
+    expect(properties["target"]).toMatchObject({ type: "string", minLength: 1 });
 
     // The schema is the first line, not the only one: a host that skips
     // validation must not reach Wayback with `&limit=10.5`, which hangs.

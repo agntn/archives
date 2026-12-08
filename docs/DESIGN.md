@@ -12,7 +12,7 @@ The instruments archives owns:
 | [LandingRead.vue](app/components/content/LandingRead.vue) | "Read what the page said" | one `getContent` answer: the capture it resolved to, five lines of it, the tool text in a dialog |
 | [LandingDiff.vue](app/components/content/LandingDiff.vue) | "Compare two captures" | one `archives_diff` answer: the two dates, six lines of the patch, the digest |
 | [ProviderRoster.vue](app/components/content/ProviderRoster.vue) | landing and `/providers` | roster of the providers on `UTable`, sortable |
-| [LandingToolCall.vue](app/components/content/LandingToolCall.vue) | "Four tools over MCP" | `archives_snapshots` for the walked target, its summary line and the recorded text |
+| [LandingToolCall.vue](app/components/content/LandingToolCall.vue) | "Five tools over MCP" | `archives_snapshots` for the walked target, its summary line and the recorded text |
 | [LandingEvidence.vue](app/components/content/LandingEvidence.vue) | "Investigate the archive together" | the four WebMCP tools of the Evidence Room in the order a case runs |
 | [LandingStart.vue](app/components/content/LandingStart.vue) | closing section | install, notes, first read as a file |
 | [ProviderFacts.vue](app/components/content/ProviderFacts.vue) | every provider page | provider dossier: ID bar with position and host, reticle, index, bodies, `providers.all()`, operations, access |

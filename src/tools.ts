@@ -36,6 +36,7 @@ import {
   SNAPSHOT_FROM_HINT,
   SNAPSHOT_ORDER_HINT,
   SNAPSHOT_TARGET_HINT,
+  SNAPSHOT_TARGETS_HINT,
   SNAPSHOT_TO_HINT,
 } from "./tool-contract.ts";
 
@@ -95,11 +96,11 @@ export const snapshotsTool = defineTool({
   name: "archives_snapshots",
   title: "Archive Snapshots",
   description:
-    "Find captures, timestamps, and snapshot URLs without reading archived bodies. Returns each snapshot's timestamp and archived copy, whose address ends with the original URL; an original: line follows when it does not. Omit provider to query Wayback Machine, Arquivo.pt, Webarchiv Österreich, Vefsafn, OSZK Webarchívum, the New Zealand Web Archive, Archive.today, Common Crawl, and WebCite; use provider=memento for the public MemGator service, which queries several archives and is only as complete as the ones it reaches. Providers that cannot answer the query are named in the answer instead of dropped. Most archives list a page's oldest captures first, so pass order=newest with a page URL for its latest ones. Pass a list of targets to check several pages in one call; each gets its own block with its snapshots or its error.",
+    "Find captures, timestamps, and snapshot URLs without reading archived bodies. Returns each snapshot's timestamp and archived copy, whose address ends with the original URL; an original: line follows when it does not. Omit provider to query Wayback Machine, Arquivo.pt, Webarchiv Österreich, Vefsafn, OSZK Webarchívum, the New Zealand Web Archive, Archive.today, Common Crawl, and WebCite; use provider=memento for the public MemGator service, which queries several archives and is only as complete as the ones it reaches. Providers that cannot answer the query are named in the answer instead of dropped. Most archives list a page's oldest captures first, so pass order=newest with a page URL for its latest ones. For several pages at once, archives_snapshots_many takes a list.",
   snippet:
     "Find capture timestamps and snapshot URLs with archives_snapshots; use archives_content to read one body and archives_diff to compare two.",
   guidelines: [
-    "Use archives_snapshots when the user asks which captures exist, their timestamps, or their snapshot URLs.",
+    "Use archives_snapshots when the user asks which captures exist, their timestamps, or their snapshot URLs; for two or more pages, archives_snapshots_many takes them in one call.",
     "Use provider=wayback for fast lookup; use provider=all when coverage matters and unsupported providers are acceptable metadata.",
     "Pass limit conservatively (5-10) unless the user asks for a larger archive sample.",
     "Use every argument from the returned continue line together for the next Wayback page.",
@@ -110,16 +111,11 @@ export const snapshotsTool = defineTool({
   openWorld: true,
   input: Type.Object(
     {
-      target: Type.Union(
-        [
-          Type.String({ minLength: 1, maxLength: MAX_TARGET_LENGTH }),
-          Type.Array(Type.String({ minLength: 1, maxLength: MAX_TARGET_LENGTH }), {
-            minItems: 1,
-            maxItems: MAX_SNAPSHOT_TARGETS,
-          }),
-        ],
-        { description: SNAPSHOT_TARGET_HINT },
-      ),
+      target: Type.String({
+        description: SNAPSHOT_TARGET_HINT,
+        minLength: 1,
+        maxLength: MAX_TARGET_LENGTH,
+      }),
       provider: Type.Optional(Type.Enum(PROVIDER_INPUTS, { description: PROVIDER_HINT })),
       /** An integer: `&limit=10.5` in the CDX query makes Wayback hang. */
       limit: Type.Optional(
@@ -193,8 +189,38 @@ export const snapshotsTool = defineTool({
     },
     { additionalProperties: false },
   ),
+  cli: { positional: ["target"], description: "List the captures of a domain or URL" },
+  execute: async (params, { signal }) => (await loadOperations()).snapshotArchives(params, signal),
+});
+
+/** archives_snapshots for a list: the same options, one block and one item per target. */
+export const snapshotsManyTool = defineTool({
+  name: "archives_snapshots_many",
+  title: "Archive Snapshots for Several Targets",
+  description: `Find captures for up to ${MAX_SNAPSHOT_TARGETS} domains or URLs in one call, every one with the same provider and options. Answers one block per target in the order given, each with its snapshots or with why no provider answered; the call fails only when no target got an answer. A listing that goes on is continued with archives_snapshots, one target at a time.`,
+  snippet:
+    "Check several pages for captures in one call with archives_snapshots_many; archives_snapshots takes one page and continues its listing.",
+  guidelines: [
+    "Use archives_snapshots_many when you need captures for two or more pages with the same options, instead of one archives_snapshots call each.",
+    "Pass limit conservatively (5-10): it applies to every target.",
+    "Do not put API keys in tool arguments; Perma.cc keys are read only from the fixed PERMA_CC_API_KEY/PERMACC_API_KEY environment names.",
+  ],
+  effect: "read",
+  idempotent: false,
+  openWorld: true,
+  input: Type.Object(
+    {
+      targets: Type.Array(Type.String({ minLength: 1, maxLength: MAX_TARGET_LENGTH }), {
+        description: SNAPSHOT_TARGETS_HINT,
+        minItems: 1,
+        maxItems: MAX_SNAPSHOT_TARGETS,
+      }),
+      ...Type.Omit(snapshotsTool.input, ["target", "cursor"]).properties,
+    },
+    { additionalProperties: false },
+  ),
   execute: async (params, { signal }) =>
-    (await loadOperations()).snapshotBatchArchives(params, signal),
+    (await loadOperations()).snapshotManyArchives(params, signal),
 });
 
 /** Not idempotent: the newest capture changes as archives keep capturing. */
@@ -360,9 +386,10 @@ export const providersTool = defineTool({
   execute: async () => (await loadOperations()).listArchiveProviders(),
 });
 
-/** The four archive tools, in the order every surface lists them. */
+/** The archive tools, in the order every surface lists them. */
 export const archivesTools: readonly ToolDefinition[] = [
   snapshotsTool,
+  snapshotsManyTool,
   contentTool,
   diffTool,
   providersTool,
@@ -387,6 +414,7 @@ function preview(value: unknown): string {
 
 const SUMMARY_FIELDS: Readonly<Record<string, readonly string[]>> = {
   archives_snapshots: ["provider", "limit", "from", "to", "collection", "timeout", "cursor"],
+  archives_snapshots_many: ["provider", "limit", "from", "to", "collection", "timeout"],
   archives_content: ["timestamp", "provider", "format", "maxChars", "offset", "path", "headers"],
   archives_diff: ["provider", "format", "context", "offset"],
 };
@@ -400,7 +428,8 @@ const SUMMARY_FIELDS: Readonly<Record<string, readonly string[]>> = {
  */
 export function describeCall(name: string, args: Readonly<Record<string, unknown>>): string {
   if (!Object.hasOwn(SUMMARY_FIELDS, name)) return "";
-  const parts = args["target"] === undefined ? [] : [preview(args["target"])];
+  const subject = args["target"] ?? args["targets"];
+  const parts = subject === undefined ? [] : [preview(subject)];
   if (name === "archives_diff") parts.push(`${preview(args["before"])}..${preview(args["after"])}`);
   for (const field of SUMMARY_FIELDS[name] ?? []) {
     const value = args[field];

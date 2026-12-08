@@ -16,8 +16,8 @@ const LOCAL_HINT = "or run npx -y @agntn/archives mcp, which asks the archives f
  */
 function queryCost(name: string, args: Readonly<Record<string, unknown>>): number {
   if (name === "archives_providers") return 0;
-  const target = args["target"];
-  return Array.isArray(target) ? target.length : 1;
+  const targets = args["targets"];
+  return Array.isArray(targets) ? targets.length : 1;
 }
 
 /**

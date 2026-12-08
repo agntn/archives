@@ -6,7 +6,6 @@ import { homedir } from "node:os";
 import { sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { runCli } from "@agntn/tools/cli";
-import { snapshotsCommand } from "./cli-commands.ts";
 import type { serveStdio } from "./mcp-stdio.ts";
 import { serverInfo } from "./server-info.ts";
 import { archivesTools } from "./tools.ts";
@@ -74,8 +73,7 @@ if (servesStdio(argv)) {
       name: "archives",
       version,
       description: "Unified interface for web archive providers",
-      tools: archivesTools,
-      commands: [snapshotsCommand],
+      tools: archivesTools.filter((tool) => !tool.name.endsWith("_many")),
       mcp: serverInfo,
       expected: isRefusal,
     },
