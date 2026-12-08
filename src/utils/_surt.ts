@@ -42,6 +42,7 @@ const DEFAULT_PORTS = new Map([
 
 /**
  * The SURT key of a URL: `https://www.Example.com/A?b=1&a=2` gives `com,example)/a?a=2&b=1`.
+ * Anything starting with `filedesc` comes back raw, host or not, as the indexers key it.
  *
  * @param url - URL, with or without a scheme
  * @returns {string} The key the CDX index files sort by
@@ -49,7 +50,7 @@ const DEFAULT_PORTS = new Map([
  */
 export function surt(url: string): string {
   if (!url) return "-";
-  if (url.startsWith("filedesc:")) return url;
+  if (url.startsWith("filedesc")) return url;
   return fromBytes(key(canonicalize(parse(toBytes(url)))));
 }
 
