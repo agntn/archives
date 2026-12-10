@@ -1,0 +1,136 @@
+# factory-automation: 7c3737ee-f284-4acb-9a23-427134483de3
+name: Droid Wiki Refresh
+"on":
+  workflow_dispatch: {}
+  push:
+    branches:
+      - main
+permissions:
+  contents: read
+concurrency:
+  group: droid-wiki-refresh
+  cancel-in-progress: false
+env:
+  WIKI_BRANCH: factory/droid-wiki
+jobs:
+  wiki-refresh:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Restore the previous wiki from the rolling branch
+        run: |
+          if git fetch origin "$WIKI_BRANCH" 2>/dev/null && git checkout FETCH_HEAD -- droid-wiki; then
+            echo "Restored droid-wiki/ from $WIKI_BRANCH; the wiki refresh updates only the pages whose code changed."
+          else
+            echo "No previous wiki on $WIKI_BRANCH; this run generates the whole wiki."
+          fi
+      - name: Install Factory Droid
+        run: curl -fsSL https://app.factory.ai/cli | sh
+      - name: Generate wiki
+        run: droid exec --auto high -m gpt-6.2-sol -r medium "/wiki"
+        env:
+          FACTORY_API_KEY: ${{ secrets.FACTORY_API_KEY }}
+      - name: Hand the wiki to the publish job
+        if: github.event_name != 'pull_request' && github.event_name != 'pull_request_target'
+        uses: actions/upload-artifact@v4
+        with:
+          name: droid-wiki
+          path: |
+            droid-wiki
+            !droid-wiki/video/**
+            !droid-wiki/images/**
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 1
+  wiki-publish:
+    needs: wiki-refresh
+    if: github.event_name != 'pull_request' && github.event_name != 'pull_request_target'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Pick up the generated wiki
+        uses: actions/download-artifact@v4
+        with:
+          name: droid-wiki
+          path: droid-wiki
+      - name: Get Factory GitHub App token
+        shell: bash
+        run: |
+          # Exchange this run's GitHub OIDC token for a Factory GitHub App installation
+          # token scoped to this repository, so later steps can push, comment and open
+          # pull requests as the Factory app. When no token can be obtained the run
+          # continues without one.
+          skip() {
+            echo "::warning::$1 Continuing with the built-in GITHUB_TOKEN, so the wiki pull request will not trigger other workflows (close and reopen it to run its checks)."
+            exit 0
+          }
+          if [ -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ] || [ -z "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-}" ]; then
+            skip "This run has no GitHub OIDC token (the workflow needs id-token: write; pull requests from forks never get one)."
+          fi
+          command -v jq >/dev/null || skip "jq is not installed on this runner."
+          oidc_token=$(curl -fsS --retry 3 --retry-delay 2 --retry-all-errors \
+            -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=droid-github-action" | jq -r '.value // empty') \
+            || skip "Requesting a GitHub OIDC token failed."
+          [ -n "$oidc_token" ] || skip "GitHub returned an empty OIDC token."
+          response="$RUNNER_TEMP/factory-github-token.json"
+          # Never leave an exchange response (success or failure body) behind for the
+          # later steps to read.
+          trap 'rm -f "$response"' EXIT
+          status=$(curl -sS --retry 3 --retry-delay 2 -o "$response" -w '%{http_code}' \
+            -X POST -H "Authorization: Bearer $oidc_token" \
+            https://app.factory.ai/api/github/token-exchange) \
+            || skip "The Factory token exchange could not be reached."
+          if [ "$status" != "200" ]; then
+            code=$(jq -r '.error_code // .error // empty' "$response" 2>/dev/null || true)
+            case "$code" in
+              workflow_not_found_on_default_branch|workflow_modified_from_default_branch|workflow_validation_failed)
+                skip "The Factory GitHub App token is only available to the version of this workflow file that is on the default branch (merge the pull request that adds or changes it)." ;;
+              app_not_installed)
+                skip "The Factory GitHub App is not installed on this repository (install it at https://github.com/apps/factory-droid)." ;;
+              *)
+                skip "The Factory token exchange failed (HTTP $status${code:+, $code})." ;;
+            esac
+          fi
+          token=$(jq -r '.token // empty' "$response" 2>/dev/null || true)
+          [ -n "$token" ] || skip "The Factory token exchange returned no token."
+          echo "::add-mask::$token"
+          # GH_TOKEN is a Factory GitHub App installation token for this repository only
+          # (it expires after one hour). gh reads it directly; git reads it through the
+          # credential helper below.
+          echo "GH_TOKEN=$token" >> "$GITHUB_ENV"
+          # actions/checkout stored the read-only Actions token as an Authorization
+          # header on this clone, which git would send instead of consulting a
+          # credential helper. Drop it so pushes authenticate as the Factory app.
+          git config --local --unset-all "http.$GITHUB_SERVER_URL/.extraheader" || true
+          git config --local --replace-all credential.helper ''
+          git config --local --add credential.helper '!f() { echo "username=x-access-token"; echo "password=$GH_TOKEN"; }; f'
+          git config user.name >/dev/null || git config --local user.name 'factory-droid[bot]'
+          git config user.email >/dev/null || git config --local user.email '138933559+factory-droid[bot]@users.noreply.github.com'
+          echo "GitHub writes from this run are made as the Factory GitHub App."
+      - name: Open or update the wiki pull request
+        id: wiki-pr
+        continue-on-error: true
+        uses: peter-evans/create-pull-request@5f6978faf089d4d20b00c7766989d076bb2fc7f1
+        with:
+          token: ${{ env.GH_TOKEN || github.token }}
+          branch: ${{ env.WIKI_BRANCH }}
+          base: ${{ github.event.repository.default_branch }}
+          add-paths: |
+            droid-wiki/**
+            :!droid-wiki/video/**
+            :!droid-wiki/images/**
+          commit-message: "docs: refresh wiki"
+          title: "docs: refresh wiki"
+          body: Generated by Droid Wiki Refresh. Review and merge to update droid-wiki/ on the default branch; the next refresh updates this pull request in place.
+          labels: droid-wiki
+      - name: Report when the wiki could not be pushed
+        if: steps.wiki-pr.outcome == 'failure'
+        run: |
+          echo "::warning::Could not push droid-wiki/ to $WIKI_BRANCH or open the pull request. The wiki was still generated (and uploaded when wiki cloud sync is on), but the next run has no previous wiki in the repository to start from. Check the branch rules on $WIKI_BRANCH and the contents/pull-requests permissions of the token."
