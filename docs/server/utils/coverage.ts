@@ -60,13 +60,7 @@ async function listing(
   return snapshotArchives({ target, provider, limit: LIMIT, timeout: TIMEOUT, ...extra }, signal);
 }
 
-/**
- * What one provider holds for a target.
- *
- * Wayback lists oldest first and collapses to one capture a year by default; a
- * second, recent window is asked for so `last` is the archive's last capture and
- * not the end of the first hundred rows.
- */
+/** Wayback's first hundred URLs can miss recent captures, so ask for those separately. */
 async function providerCoverage(
   target: string,
   provider: ProviderCoverage["provider"],

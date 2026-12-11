@@ -47,11 +47,13 @@ function waybackLimit(options: Readonly<WaybackOptions>): string {
 }
 
 function waybackQuery(domain: string, options: Readonly<WaybackOptions>): Record<string, string> {
+  const url = listingPattern(domain, options.order);
+  const multiplePages = url.endsWith("*") || url.startsWith("*.");
   const params: Record<string, string> = {
-    url: listingPattern(domain, options.order),
+    url,
     output: "json",
     fl: "original,timestamp,statuscode,digest,mimetype,length,urlkey",
-    ...collapseParam(options.collapse, "timestamp:4"),
+    ...collapseParam(options.collapse, multiplePages ? "urlkey" : "timestamp:4"),
   };
   if (options.filter !== undefined) params.filter = options.filter;
   return { ...params, ...requestedWindow(options) };

@@ -153,7 +153,7 @@ export const snapshotsTool = defineTool({
       collapse: Type.Optional(
         Type.String({
           description:
-            "Wayback CDX collapse parameter. Wayback defaults to timestamp:4; none lists every capture.",
+            "Wayback groups domains and prefixes by URL (urlkey) and a single page by year (timestamp:4). Use none for every capture.",
           minLength: 1,
           maxLength: MAX_PARAMETER_LENGTH,
         }),
