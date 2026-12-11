@@ -128,6 +128,20 @@ describe("wayback machine", () => {
     expect(result.pages[1]?._meta.digest).toBe("UY3I2DT2AMWAY6DECFCFYMT5ZOTFHUCH");
   });
 
+  it.each([
+    ["example.com", "urlkey"],
+    ["example.com/docs/*", "urlkey"],
+    ["*.example.com", "urlkey"],
+    ["https://example.com/docs/start", "timestamp:4"],
+    ["https://example.com/search?q=a*b", "timestamp:4"],
+  ])("defaults to %s grouped by %s", async (target, collapse) => {
+    vi.mocked(fetchData).mockResolvedValueOnce([["original", "timestamp", "statuscode"]]);
+
+    await createArchive(createWayback()).snapshots(target);
+
+    expect(vi.mocked(fetchData).mock.calls[0]?.[1]?.params).toMatchObject({ collapse });
+  });
+
   it("passes CDX collapse and filter options", async () => {
     vi.mocked(fetchData).mockResolvedValueOnce([["original", "timestamp", "statuscode"]]);
 

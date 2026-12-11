@@ -1,7 +1,7 @@
 import type { ArchiveOptions } from "./types.ts";
 
 export interface WaybackOptions extends ArchiveOptions {
-  /** CDX `collapse`, `timestamp:4` unless set; `none` turns it off. */
+  /** CDX `collapse` defaults to `urlkey` for wildcard searches and `timestamp:4` for one page. `none` turns it off. */
   collapse?: string;
   filter?: string;
 }
