@@ -10,7 +10,7 @@ catalog:
 # docs/ bundles the library from ../src, so a name both of them use gets one version here.
 catalogs:
   deps:
-    "@agntn/compressions": 0.2.0
+    "@agntn/compressions": 0.2.1
     "@agntn/hashes": 0.7.3
     "@agntn/tools": 0.4.2
     "@modelcontextprotocol/sdk": 1.32.2
