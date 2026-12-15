@@ -39,6 +39,7 @@ export default defineConfig({
         "error",
         {
           allow: [
+            ...oxlint.rules["typescript/prefer-readonly-parameter-types"][1].allow,
             /**
              * Public/provider DTOs stay mutable for compatibility; call sites use shallow readonly
              * views instead of changing the exported shapes.
@@ -67,7 +68,6 @@ export default defineConfig({
                 "ProviderInput",
                 "ProviderReference",
                 "ResolveConfigOptions",
-                "ToolResult",
                 "WaybackOptions",
                 "WebCiteOptions",
               ],
@@ -75,27 +75,15 @@ export default defineConfig({
             /** These internal accumulators are intentionally mutated while folding results. */
             { from: "file", name: ["ContentMergeState", "DiffWinner", "ListingMergeState"] },
             /** Platform and dependency contracts are not owned by this package. */
-            {
-              from: "lib",
-              name: [
-                "AbortSignal",
-                "Headers",
-                "ReadableStream",
-                "ReadonlyMap",
-                "Response",
-                "RegExp",
-                "Uint8Array",
-                "URL",
-              ],
-            },
+            { from: "lib", name: ["ReadableStream", "RegExp"] },
             {
               from: "package",
-              name: ["ExtensionAPI", "ExtensionContext", "ToolDefinition"],
+              name: ["ExtensionContext", "ToolDefinition"],
               package: "@earendil-works/pi-coding-agent",
             },
             {
               from: "package",
-              name: ["ExtensionAPI", "ExtensionContext", "ToolDefinition"],
+              name: "ExtensionContext",
               package: "@oh-my-pi/pi-coding-agent",
             },
           ],

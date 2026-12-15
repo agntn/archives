@@ -184,7 +184,7 @@ export function waybackTimestampToISO(timestamp: string): string {
 const SCHEME = /^[a-z][a-z0-9+.-]*:\/\//iu;
 
 /** `host:80` or `host:443` in front of the path, with the HTTP(S) scheme when one is written. */
-const DEFAULT_PORT = /^(?:(https?):\/\/)?([^/?#:]+):(80|443)(?=[/?#]|$)/iu;
+const DEFAULT_PORT = /^(?:(https?):\/\/)?[^/?#:]+:(80|443)(?=[/?#]|$)/iu;
 
 /**
  * Drops `:80` from HTTP or a bare host and `:443` from HTTPS; any other port names another site.
@@ -192,13 +192,12 @@ const DEFAULT_PORT = /^(?:(https?):\/\/)?([^/?#:]+):(80|443)(?=[/?#]|$)/iu;
  * @returns {string} The URL without a default port
  */
 export function withoutDefaultPort(url: string): string {
-  return url.replace(
-    DEFAULT_PORT,
-    (match, scheme: string | undefined, host: string, port: string) =>
-      port === (scheme?.toLowerCase() === "https" ? "443" : "80")
-        ? `${scheme ? `${scheme}://` : ""}${host}`
-        : match,
-  );
+  const match = DEFAULT_PORT.exec(url);
+  if (!match) return url;
+  const [authority, scheme, port] = match;
+  const defaultPort = scheme?.toLowerCase() === "https" ? "443" : "80";
+  if (port !== defaultPort) return url;
+  return url.slice(0, authority.length - port.length - 1) + url.slice(authority.length);
 }
 
 /**
@@ -688,16 +687,18 @@ export async function mergeOptions<T extends ArchiveOptions>(
  * Maps CDX server API response rows to ArchivedPage objects.
  * @param dataRows Array of rows from CDX API, excluding header.
  * @param snapshotBaseUrl Base URL for snapshot (including path segment).
- * @param providerSlug Provider identifier used for metadata typing.
- * @param options Performance options for processing.
+ * @param options Batch size and the provider to credit for each capture.
  * @returns {Promise<ArchivedPage[]>} Array of ArchivedPage objects.
  */
 export async function mapCdxRows(
   dataRows: readonly (readonly string[])[],
   snapshotBaseUrl: string,
-  providerSlug = "wayback",
-  options: Readonly<ArchiveOptions> = {},
+  options: {
+    readonly providerSlug?: string;
+    readonly batchSize?: ArchiveOptions["batchSize"];
+  } = {},
 ): Promise<ArchivedPage[]> {
+  const { providerSlug = "wayback" } = options;
   const config = await getConfig();
 
   const batchSize = requirePositiveInteger(

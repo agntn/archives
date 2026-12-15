@@ -301,7 +301,7 @@ class IndexFiles {
 
   private async block(block: BlockLine): Promise<string[]> {
     const response = await this.ranged(block.file, block.offset, block.length);
-    const { bytes } = await decompress(response.body, MAX_BLOCK_BYTES, "gzip", block.length);
+    const { bytes } = await decompress(response.body, MAX_BLOCK_BYTES, { maxInput: block.length });
     return new TextDecoder().decode(bytes).split("\n");
   }
 

@@ -382,7 +382,7 @@ export async function snapshotArchives(
     content: [
       {
         type: "text",
-        text: withHeader(buildSnapshotHeader(provider, target, response, options), [
+        text: withHeader(buildSnapshotHeader(provider, { target, response }, options), [
           ...formatSnapshots(response),
           ...snapshotContinueLines(continuation),
         ]),
@@ -533,10 +533,12 @@ export async function snapshotManyArchives(
       {
         type: "text",
         text: answers
-          .map(({ target, response }) =>
-            withHeader(buildSnapshotHeader(provider, target, response, options), [
-              ...formatSnapshots(response),
-              ...snapshotContinueLines(snapshotContinuation(target, response, options)),
+          .map((answer) =>
+            withHeader(buildSnapshotHeader(provider, answer, options), [
+              ...formatSnapshots(answer.response),
+              ...snapshotContinueLines(
+                snapshotContinuation(answer.target, answer.response, options),
+              ),
             ]),
           )
           .join("\n\n"),
@@ -632,31 +634,21 @@ export async function contentArchives(
   const target = requireContentTarget(params.target);
   const provider = normalizeProvider(params.provider);
   const format = normalizeFormat(params.format);
-  const maxChars = params.maxChars ?? DEFAULT_MAX_CHARS;
-  const offset = params.offset ?? 0;
-  const baseOptions = await buildContentOptions(params, format, maxChars, offset);
+  const slice = { maxChars: params.maxChars ?? DEFAULT_MAX_CHARS, offset: params.offset ?? 0 };
+  const baseOptions = await buildContentOptions(params, format, slice);
   const file = await prepareCaptureFile(params.path, baseOptions.originHeaders === "only");
   const requestedOptions = { ...baseOptions, ...captureFileOptions(file), signal };
-  const archiveProvider = await createProvider(provider, requestedOptions);
-  const archive = createArchive(archiveProvider, requestedOptions);
-  const { response, options } = await readContentForPaging(
-    archive,
-    target,
-    requestedOptions,
-    provider,
-  );
+  const { response, options } = await readContentForPaging(target, provider, requestedOptions);
 
   const capture = response.success ? response.content : undefined;
   const saved = await saveCapture(file, capture);
   const unread = options.originHeaders === "only";
-  const rendered = renderCapture(unread ? undefined : capture, format, { maxChars, offset });
-  const continuation = createContentContinuation(
-    capture,
-    rendered.nextOffset,
+  const rendered = renderCapture(unread ? undefined : capture, format, slice);
+  const continuation = createContentContinuation(capture, rendered.nextOffset, {
     provider,
     format,
-    options,
-  );
+    collection: options.collection,
+  });
 
   return {
     content: [
@@ -664,7 +656,11 @@ export async function contentArchives(
         type: "text",
         text: sanitizeTerminalText(
           [
-            buildContentHeader(provider, target, response, { ...rendered, unread }, continuation),
+            buildContentHeader(
+              response,
+              { ...rendered, unread },
+              { provider, target, continuation },
+            ),
             ...originHeaderLines(capture, options.originHeaders !== undefined),
             ...saved.lines,
             // Named even on a successful fan-out: which archive answered, and
@@ -779,7 +775,11 @@ async function resolveDiffRequest(
     after,
     digest,
     requestedOptions: {
-      ...(await buildContentOptions(params, "raw", MAX_CONTENT_CHARS, 0, MAX_DIFF_OFFSET)),
+      ...(await buildContentOptions(params, "raw", {
+        maxChars: MAX_CONTENT_CHARS,
+        offset: 0,
+        maxOffset: MAX_DIFF_OFFSET,
+      })),
       maxBytes: MAX_CONTENT_FETCH_BYTES,
       signal,
     },
@@ -1011,21 +1011,17 @@ export async function diffArchives(
       `Archived diff changed since the previous slice: expected ${request.digest}, received ${digest}`,
     );
   }
-  const rendered = sliceText(winner.diff.patch, offset, maxChars, MAX_DIFF_OFFSET);
-  const continuation = createDiffContinuation(
-    winner.target ?? target,
-    winner,
-    format,
-    context,
+  const rendered = sliceText(winner.diff.patch, { offset, maxChars, maxOffset: MAX_DIFF_OFFSET });
+  const continuation = createDiffContinuation(winner, request, {
     digest,
-    rendered.nextOffset,
-  );
+    nextOffset: rendered.nextOffset,
+  });
   return {
     content: [
       {
         type: "text",
         text: sanitizeTerminalText(
-          renderDiffResult(winner, target, digest, rendered, continuation, attempts),
+          renderDiffResult(winner, rendered, { target, digest, continuation, attempts }),
         ),
       },
     ],
@@ -1373,11 +1369,12 @@ function contentByteLimit(format: ContentFormat, maxChars: number, offset: numbe
 }
 
 async function readContentForPaging(
-  archive: ArchiveInterface,
   target: string,
-  requestedOptions: Readonly<ContentOptions>,
   fallbackProvider: ProviderName,
+  requestedOptions: Readonly<ContentOptions>,
 ): Promise<{ response: ArchiveContentResponse; options: ContentOptions }> {
+  const archiveProvider = await createProvider(fallbackProvider, requestedOptions);
+  const archive = createArchive(archiveProvider, requestedOptions);
   const response = await archive.content(target, requestedOptions);
   const settled =
     requestedOptions.originHeaders === "only" ||
@@ -1425,23 +1422,19 @@ function keepLaterMark(
  *
  * @param params - Requested content parameters.
  * @param format - Rendering format used to size the raw read.
- * @param maxChars - Maximum rendered character count.
- * @param offset - Starting position in the rendered body.
- * @param offsetMaximum - Largest accepted offset for this derived representation.
+ * @param slice - Characters wanted and where they start
  * @returns {Promise<ContentOptions>} Resolved options for one content request.
  */
 async function buildContentOptions(
   params: Readonly<ContentParams>,
   format: ContentFormat,
-  maxChars: number,
-  offset: number,
-  offsetMaximum = MAX_CONTENT_OFFSET,
+  slice: TextSlice,
 ): Promise<ContentOptions> {
-  checkBounds(params, offsetMaximum);
+  checkBounds(params, slice.maxOffset);
 
   const { performance } = await getConfig();
   return {
-    maxBytes: contentByteLimit(format, maxChars, offset),
+    maxBytes: contentByteLimit(format, slice.maxChars, slice.offset),
     ...contentTimestamp(params.timestamp),
     ...contentHeaders(params.headers),
     ...contentPassthroughOptions(params),
@@ -1639,10 +1632,10 @@ function standaloneError(response: ArchiveResponse | ArchiveContentResponse): st
  */
 function buildSnapshotHeader(
   provider: ProviderName,
-  target: string,
-  response: ArchiveResponse,
+  answer: Readonly<{ target: string; response: ArchiveResponse }>,
   options: Readonly<SnapshotOptions>,
 ): string {
+  const { target, response } = answer;
   const unsupportedNote = snapshotUnsupportedNote(response);
   const failedNote = snapshotFailureNote(response);
   const error = standaloneError(response);
@@ -1776,6 +1769,12 @@ function detailsResponse(
   return { ...sanitized, content: { ...capture, content: renderedBody } };
 }
 
+interface TextSlice {
+  readonly maxChars: number;
+  readonly offset: number;
+  readonly maxOffset?: number;
+}
+
 interface RenderedBody {
   body: string;
   characters: number;
@@ -1799,24 +1798,14 @@ interface RenderedBody {
 function renderCapture(
   capture: ArchivedContent | undefined,
   format: ContentFormat,
-  slice: Readonly<{ maxChars: number; offset: number }>,
+  slice: TextSlice,
 ): RenderedBody {
-  if (capture && isTextualMime(capture.mime)) {
-    return renderBody(capture, format, slice.maxChars, slice.offset);
+  if (!capture || !isTextualMime(capture.mime)) {
+    return { body: "", characters: 0, offset: 0, endOffset: 0, hasMore: false, clipped: false };
   }
-  return { body: "", characters: 0, offset: 0, endOffset: 0, hasMore: false, clipped: false };
-}
-
-/* Formats one capture's body and returns one bounded slice. */
-function renderBody(
-  capture: ArchivedContent,
-  format: ContentFormat,
-  maxChars: number,
-  offset: number,
-): RenderedBody {
   const formatted =
     format === "text" && isMarkup(capture) ? htmlToText(capture.content) : capture.content;
-  return sliceText(formatted, offset, maxChars);
+  return sliceText(formatted, slice);
 }
 
 /* True when the capture is markup a reader would want stripped. */
@@ -1827,21 +1816,16 @@ function isMarkup(capture: ArchivedContent): boolean {
   return /^\s*<(?:!doctype|html|\?xml)/i.test(capture.content.slice(0, 200));
 }
 
-function sliceText(
-  text: string,
-  requestedOffset: number,
-  maxChars: number,
-  maxOffset = MAX_CONTENT_OFFSET,
-): RenderedBody {
-  const offset = alignOffset(text, requestedOffset);
-  let endOffset = Math.min(offset + maxChars, text.length);
+function sliceText(text: string, slice: TextSlice): RenderedBody {
+  const offset = alignOffset(text, slice.offset);
+  let endOffset = Math.min(offset + slice.maxChars, text.length);
   if (splitsSurrogatePair(text, endOffset)) {
     endOffset += endOffset - offset === 1 ? 1 : -1;
   }
 
   const body = text.slice(offset, endOffset);
   const clipped = endOffset < text.length;
-  const canContinue = endOffset > offset && endOffset <= maxOffset;
+  const canContinue = endOffset > offset && endOffset <= (slice.maxOffset ?? MAX_CONTENT_OFFSET);
   const hasMore = canContinue && clipped;
   return {
     body,
@@ -1857,21 +1841,23 @@ function sliceText(
 function createContentContinuation(
   capture: ArchivedContent | undefined,
   nextOffset: number | undefined,
-  fallbackProvider: ProviderName,
-  format: ContentFormat,
-  options: Readonly<ContentOptions>,
+  options: Readonly<{
+    provider: ProviderName;
+    format: ContentFormat;
+    collection: string | undefined;
+  }>,
 ): ContentContinuation | undefined {
   if (!capture || nextOffset === undefined) return undefined;
 
   const provider =
-    typeof capture._meta.provider === "string" ? capture._meta.provider : fallbackProvider;
+    typeof capture._meta.provider === "string" ? capture._meta.provider : options.provider;
   const captureCollection = capture._meta.collection;
   const collection = typeof captureCollection === "string" ? captureCollection : options.collection;
   return {
     target: capture.url,
     provider,
     timestamp: capture.timestamp,
-    format,
+    format: options.format,
     ...(collection ? { collection } : {}),
     offset: nextOffset,
   };
@@ -1974,12 +1960,15 @@ function originHeaderLines(capture: ArchivedContent | undefined, requested: bool
 }
 
 function buildContentHeader(
-  provider: ProviderName,
-  target: string,
   response: ArchiveContentResponse,
   rendered: Readonly<RenderedBody>,
-  continuation: Readonly<ContentContinuation> | undefined,
+  options: Readonly<{
+    provider: ProviderName;
+    target: string;
+    continuation: Readonly<ContentContinuation> | undefined;
+  }>,
 ): string {
+  const { provider, target, continuation } = options;
   const capture = response.content;
   if (!capture) {
     return `[provider=${provider}] no capture read for "${sanitizeField(target)}"`;
@@ -2084,16 +2073,15 @@ function diffDigest(patch: string): string {
 }
 
 function createDiffContinuation(
-  target: string,
   winner: DiffWinner,
-  format: ArchiveDiffFormat,
-  context: number,
-  digest: string,
-  nextOffset: number | undefined,
+  request: Readonly<ResolvedDiffRequest>,
+  page: Readonly<{ digest: string; nextOffset: number | undefined }>,
 ): DiffContinuation | undefined {
+  const { digest, nextOffset } = page;
   if (nextOffset === undefined) return undefined;
+  const { format, context } = request;
   return {
-    target,
+    target: winner.target ?? request.target,
     provider: winner.provider,
     before: winner.diff.before.timestamp,
     after: winner.diff.after.timestamp,
@@ -2143,12 +2131,15 @@ function formatDiffCapture(label: string, capture: ArchivedContentSummary): stri
 
 function renderDiffResult(
   winner: DiffWinner,
-  target: string,
-  digest: string,
   rendered: Readonly<RenderedBody>,
-  continuation: Readonly<DiffContinuation> | undefined,
-  attempts: readonly Readonly<DiffAttempt>[],
+  options: Readonly<{
+    target: string;
+    digest: string;
+    continuation: Readonly<DiffContinuation> | undefined;
+    attempts: readonly Readonly<DiffAttempt>[];
+  }>,
 ): string {
+  const { target, digest, continuation, attempts } = options;
   const diff = winner.diff;
   const clipNote = rendered.clipped ? `; nextOffset=${rendered.nextOffset}` : "";
   const lines = [

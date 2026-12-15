@@ -93,7 +93,10 @@ export class ArchiveItProvider extends BaseProvider<ArchiveItOptions> {
         .split("\n")
         .map((line) => line.trim().split(/\s+/))
         .filter((row) => row.length >= 3);
-      const pages = await mapCdxRows(rows, `${baseUrl}/${collection}`, "archive-it", options);
+      const pages = await mapCdxRows(rows, `${baseUrl}/${collection}`, {
+        providerSlug: "archive-it",
+        batchSize: options.batchSize,
+      });
 
       return createSuccessResponse(pages, "archive-it", {
         collection,
@@ -129,7 +132,7 @@ export class ArchiveItProvider extends BaseProvider<ArchiveItOptions> {
       }
 
       const wanted = resolveRequestedTimestamp(options.timestamp);
-      const captures = await this.findCaptures(collection, target, wanted, options);
+      const captures = await this.findCaptures(target, { collection, wanted, options });
       const capture = selectCapture(
         preferSameUrl(captures, url, (candidate) => candidate.original),
         wanted,
@@ -163,11 +166,14 @@ export class ArchiveItProvider extends BaseProvider<ArchiveItOptions> {
   }
 
   private async findCaptures(
-    collection: string,
     target: string,
-    wanted: string,
-    options: Readonly<ArchiveContentOptions>,
+    request: Readonly<{
+      collection: string;
+      wanted: string;
+      options: Readonly<ArchiveContentOptions>;
+    }>,
   ): Promise<Array<{ original: string; timestamp: string; status?: number }>> {
+    const { collection, wanted, options } = request;
     const params: Record<string, string> = {
       url: target,
       fl: "original,timestamp,statuscode",

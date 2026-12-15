@@ -11,9 +11,11 @@ import { htmlToText, isTextualMime } from "./utils/index.ts";
 const DEFAULT_CONTEXT = 3;
 const DEFAULT_TIMEOUT = 1000;
 const DEFAULT_MAX_EDIT_LENGTH = 10_000;
-const MAX_CONTEXT = 100;
-const MAX_DIFF_TIMEOUT = 5000;
-const MAX_EDIT_LENGTH = 100_000;
+const DIFF_LIMITS = {
+  context: { minimum: 0, maximum: 100 },
+  timeout: { minimum: 1, maximum: 5000 },
+  maxEditLength: { minimum: 0, maximum: 100_000 },
+} as const;
 
 type ArchivedContentView = Readonly<Omit<ArchivedContent, "_meta">> & {
   readonly _meta: Readonly<ArchivedContent["_meta"]>;
@@ -96,18 +98,17 @@ function resolveDiffOptions(options: Readonly<ArchiveDiffOptions>): ResolvedDiff
   }
   return {
     format,
-    context: boundedInteger("context", options.context ?? DEFAULT_CONTEXT, 0, MAX_CONTEXT),
-    timeout: boundedInteger("timeout", options.timeout ?? DEFAULT_TIMEOUT, 1, MAX_DIFF_TIMEOUT),
+    context: boundedInteger("context", options.context ?? DEFAULT_CONTEXT),
+    timeout: boundedInteger("timeout", options.timeout ?? DEFAULT_TIMEOUT),
     maxEditLength: boundedInteger(
       "maxEditLength",
       options.maxEditLength ?? DEFAULT_MAX_EDIT_LENGTH,
-      0,
-      MAX_EDIT_LENGTH,
     ),
   };
 }
 
-function boundedInteger(name: string, value: number, minimum: number, maximum: number): number {
+function boundedInteger(name: keyof typeof DIFF_LIMITS, value: number): number {
+  const { minimum, maximum } = DIFF_LIMITS[name];
   if (!Number.isInteger(value)) throw new TypeError(`${name} must be a whole number`);
   if (value < minimum || value > maximum) {
     throw new RangeError(`${name} must be between ${minimum} and ${maximum}`);

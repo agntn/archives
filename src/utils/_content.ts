@@ -452,12 +452,11 @@ async function decodeFetchedResponse(
   };
 }
 
-async function fetchUnredirectedBody(
+async function fetchPlaybackResponse(
   baseURL: string,
   path: string,
-  options: Readonly<FetchBodyOptions>,
-  maxBytes: number,
-): Promise<FetchedBody> {
+  options: FetchBodyOptions,
+): Promise<Response> {
   const fetchOptions = await createFetchOptions(
     baseURL,
     {},
@@ -469,8 +468,7 @@ async function fetchUnredirectedBody(
       ...(options.headers ? { headers: options.headers } : {}),
     },
   );
-  const response = await fetchResponse(path, fetchOptions);
-  return decodeFetchedResponse(response, maxBytes, `${baseURL}${path}`);
+  return fetchResponse(path, fetchOptions);
 }
 
 async function cancelResponseBody(response: Readonly<Response>): Promise<void> {
@@ -491,29 +489,45 @@ function redirectDestination(response: Readonly<Response>, current: URL): URL {
   return new URL(location, current);
 }
 
-async function fetchPolicyBody(
-  baseURL: string,
-  path: string,
-  options: Readonly<FetchBodyOptions>,
-  policy: Readonly<FetchBodyPolicy>,
-  maxBytes: number,
+/**
+ * Without a redirect policy, the redirect itself is the capture.
+ *
+ * @param request - Archive origin, path and policy to check before each request
+ * @param options - Byte cap, timeout, retries and headers
+ * @returns {Promise<FetchedBody>} The bounded body and its replay headers.
+ */
+export async function fetchBody(
+  request: {
+    readonly baseURL: string;
+    readonly path: string;
+    readonly policy?: Readonly<FetchBodyPolicy> | undefined;
+  },
+  options: FetchBodyOptions = {},
 ): Promise<FetchedBody> {
+  const { baseURL, path, policy } = request;
+  const maxBytes = options.originHeaders === "only" ? 0 : resolveMaxBytes(options);
+  if (!policy) {
+    const response = await fetchPlaybackResponse(baseURL, path, options);
+    return decodeFetchedResponse(response, maxBytes, `${baseURL}${path}`);
+  }
+  return fetchPolicyBody(new URL(path, baseURL), policy, { options, maxBytes });
+}
+
+async function fetchPolicyBody(
+  initial: URL,
+  policy: Readonly<FetchBodyPolicy>,
+  read: Readonly<{ options: FetchBodyOptions; maxBytes: number }>,
+): Promise<FetchedBody> {
+  const { options, maxBytes } = read;
   const maxRedirects = policy.maxRedirects ?? 5;
-  let current = new URL(path, baseURL);
+  let current = initial;
   for (let redirectCount = 0; ; redirectCount++) {
     policy.assertURL(current);
-    const fetchOptions = await createFetchOptions(
+    const response = await fetchPlaybackResponse(
       current.origin,
-      {},
-      {
-        redirect: "manual",
-        retries: options.retries,
-        signal: options.signal,
-        timeout: options.timeout,
-        ...(options.headers ? { headers: options.headers } : {}),
-      },
+      `${current.pathname}${current.search}`,
+      options,
     );
-    const response = await fetchResponse(`${current.pathname}${current.search}`, fetchOptions);
     if (!REDIRECT_STATUSES.has(response.status)) {
       return decodeFetchedResponse(response, maxBytes, current.href);
     }
@@ -536,35 +550,6 @@ async function fetchPolicyBody(
     await cancelResponseBody(response);
     current = destination;
   }
-}
-
-/**
- * GETs one URL and decodes at most `maxBytes` of its body.
- *
- * The body is streamed rather than buffered so the cap is a real one: an
- * archived 60 MB video must not be pulled into memory to be thrown away.
- * Redirects are never followed implicitly. Without a policy the recorded
- * redirect response is returned; with one, every destination is checked before
- * its network request.
- *
- * @param baseURL - Origin of the archive endpoint
- * @param path - Path to request, already URL-shaped
- * @param options - Byte cap plus the shared timeout and retry options
- * @param policy - Optional validation applied before the initial request and every redirect
-
- *
- * @returns {Promise<FetchedBody>} A promise resolving to the operation result.
- */
-export async function fetchBody(
-  baseURL: string,
-  path: string,
-  options: FetchBodyOptions = {},
-  policy?: Readonly<FetchBodyPolicy>,
-): Promise<FetchedBody> {
-  const maxBytes = options.originHeaders === "only" ? 0 : resolveMaxBytes(options);
-  return policy
-    ? fetchPolicyBody(baseURL, path, options, policy, maxBytes)
-    : fetchUnredirectedBody(baseURL, path, options, maxBytes);
 }
 
 /**
@@ -601,7 +586,10 @@ export async function readPlaybackCapture(
   const policy = capturedRedirect
     ? undefined
     : (params.policy ?? rawPlaybackPolicy(baseURL, prefix));
-  const body = await fetchBody(baseURL, `${prefix}/${stamp}id_/${original}`, options, policy);
+  const body = await fetchBody(
+    { baseURL, path: `${prefix}/${stamp}id_/${original}`, policy },
+    options,
+  );
 
   const servedStamp = servedCaptureStamp(body.url, body.capturedAt, stamp);
   // `waybackTimestampToISO` reports an unusable stamp as an empty string, so the
@@ -635,17 +623,16 @@ export type ContentCompression = "gzip" | "zlib" | "deflate" | "br" | "zstd";
  *
  * @param source - Compressed payload, as a stream or as bytes
  * @param maxBytes - Cap on the decompressed size
- * @param format - Compression the payload carries
- * @param maxInput - Cap on the compressed bytes read from `source`
+ * @param options - Compression format and how many compressed bytes to read
  * @throws {Error} When the payload is not a valid stream of `format`
  * @returns {Promise<{ bytes: Uint8Array; truncated: boolean }>} The capped bytes.
  */
 export async function decompress(
   source: unknown,
   maxBytes: number,
-  format: ContentCompression = "gzip",
-  maxInput = Number.POSITIVE_INFINITY,
+  options: { readonly format?: ContentCompression; readonly maxInput?: number } = {},
 ): Promise<{ bytes: Uint8Array; truncated: boolean }> {
+  const { format = "gzip", maxInput = Number.POSITIVE_INFINITY } = options;
   const payload = new PayloadReader(source);
   try {
     let want = Math.min(maxInput, Math.max(maxBytes, 1));
@@ -653,7 +640,7 @@ export async function decompress(
       const head = await payload.fill(want);
       if (payload.done || want >= maxInput) return await decodeCapped(format, head, maxBytes);
 
-      const early = await decodeCompressed(format, head, maxBytes + 1, true);
+      const early = await decodeCompressed(format, head, { limit: maxBytes + 1, partial: true });
       if (early.byteLength > maxBytes)
         return { bytes: early.subarray(0, maxBytes), truncated: true };
       want = Math.min(maxInput, want * 2);
@@ -677,7 +664,10 @@ async function decodeCapped(
   maxBytes: number,
 ): Promise<{ bytes: Uint8Array; truncated: boolean }> {
   try {
-    return { bytes: await decodeCompressed(format, bytes, maxBytes), truncated: false };
+    return {
+      bytes: await decodeCompressed(format, bytes, { limit: maxBytes, partial: false }),
+      truncated: false,
+    };
   } catch (error) {
     const prefix = limitPrefix(error);
     if (prefix) return { bytes: prefix, truncated: true };
@@ -769,7 +759,7 @@ export async function decodeContentEncoding(
   // decompression only expands, so a compressed prefix already past this cap
   // decodes past it too and the cap ends the read cleanly. An error here is a
   // corrupt member, and it belongs to the caller.
-  return decompress(body, maxBytes, compression);
+  return decompress(body, maxBytes, { format: compression });
 }
 
 /**
@@ -807,27 +797,25 @@ function hasZlibHeader(body: ArrayLike<number>): boolean {
  *
  * @param format - The stream to decode
  * @param bytes - The compressed bytes
- * @param limit - Most bytes to write
- * @param partial - Return what decoded before a cut or the limit instead of throwing
+ * @param options - Output cap and whether a partial result is useful
  * @returns {Promise<Uint8Array>} The decoded bytes.
  */
 async function decodeCompressed(
   format: ContentCompression,
   bytes: Uint8Array,
-  limit: number,
-  partial = false,
+  options: { readonly limit: number; readonly partial: boolean },
 ): Promise<Uint8Array> {
   if (format === "br") {
     const { brotli } = await import("@agntn/compressions/brotli");
-    return brotli.decompress(bytes, { limit, partial }).bytes;
+    return brotli.decompress(bytes, options).bytes;
   }
   if (format === "zstd") {
     const { zstd } = await import("@agntn/compressions/zstd");
-    return zstd.decompress(bytes, { limit, partial }).bytes;
+    return zstd.decompress(bytes, options).bytes;
   }
   const { deflate } = await import("@agntn/compressions/deflate");
   const container = format === "deflate" ? "raw" : format;
-  return deflate.decompress(bytes, { container, limit, partial }).bytes;
+  return deflate.decompress(bytes, { container, ...options }).bytes;
 }
 
 /**

@@ -84,7 +84,7 @@ describe("bounded body fetches", () => {
       }),
     );
 
-    const body = await fetchBody("https://archive.example", "/capture");
+    const body = await fetchBody({ baseURL: "https://archive.example", path: "/capture" });
 
     expect(body.status).toBe(302);
     expect(body.url).toBe("https://archive.example/capture");

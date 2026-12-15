@@ -3,7 +3,6 @@ import { describe, it, expect, vi, beforeEach } from "vite-plus/test";
 import { loadConfig } from "c12";
 import { fetchData } from "../src/utils/_fetch";
 import { createArchive, resetConfig } from "../src";
-import type { ArchiveOptions } from "../src";
 import createArchiveToday from "../src/providers/archive-today";
 import createArquivo from "../src/providers/arquivo";
 import createCommonCrawl from "../src/providers/commoncrawl";
@@ -86,14 +85,14 @@ describe("provider timeouts inside createArchive", () => {
     expect(sentTimeout()).toBe(10_000);
   });
 
-  it.each<[string, number | undefined, ArchiveOptions, ArchiveOptions, number]>([
-    ["archive options", undefined, { timeout: 5_000 }, {}, 5_000],
-    ["call options", undefined, {}, { timeout: 5_000 }, 5_000],
-    ["a longer config timeout", 90_000, {}, {}, 90_000],
-    ["a config without a deadline", 0, {}, {}, 0],
-  ])("lets %s decide the Wayback timeout", async (_name, config, init, call, expected) => {
+  it.each([
+    { name: "archive options", init: { timeout: 5_000 }, expected: 5_000 },
+    { name: "call options", call: { timeout: 5_000 }, expected: 5_000 },
+    { name: "a longer config timeout", config: 90_000, expected: 90_000 },
+    { name: "a config without a deadline", config: 0, expected: 0 },
+  ])("lets $name decide the Wayback timeout", async ({ config, init, call, expected }) => {
     configTimeout(config);
-    const archive = createArchive(createWayback(), { ...init });
+    const archive = createArchive(createWayback(), init);
 
     await archive.snapshots("example.com", call);
 

@@ -200,18 +200,16 @@ describe("mapCdxRows", () => {
     "rejects invalid batch size %s",
     async (batchSize) => {
       await expect(
-        mapCdxRows(
-          [["https://example.com/", "20220101120000", "200"]],
-          "https://archive.test",
-          "test",
-          { batchSize },
-        ),
+        mapCdxRows([["https://example.com/", "20220101120000", "200"]], "https://archive.test", {
+          batchSize,
+          providerSlug: "test",
+        }),
       ).rejects.toThrow("batchSize must be a positive integer");
     },
   );
 
   it("returns empty array for empty input", async () => {
-    const pages = await mapCdxRows([], "https://web.archive.org/web", "wayback", { batchSize: 50 });
+    const pages = await mapCdxRows([], "https://web.archive.org/web", { batchSize: 50 });
     expect(pages).toEqual([]);
   });
 
@@ -221,7 +219,7 @@ describe("mapCdxRows", () => {
       ["https://example.com/bad2", "abcd", "200"],
     ];
 
-    const pages = await mapCdxRows(rows, "https://web.archive.org/web", "wayback", {
+    const pages = await mapCdxRows(rows, "https://web.archive.org/web", {
       batchSize: 50,
     });
 
@@ -234,7 +232,7 @@ describe("mapCdxRows", () => {
       ["https://example.com/bad", "20220101000060", "200"],
     ];
 
-    const pages = await mapCdxRows(rows, "https://web.archive.org/web", "wayback", {
+    const pages = await mapCdxRows(rows, "https://web.archive.org/web", {
       batchSize: 50,
     });
 
@@ -250,7 +248,7 @@ describe("mapCdxRows", () => {
       ["https://example.com/leap-invalid", "20210229000000", "200"],
     ];
 
-    const pages = await mapCdxRows(rows, "https://web.archive.org/web", "wayback", {
+    const pages = await mapCdxRows(rows, "https://web.archive.org/web", {
       batchSize: 50,
     });
 
@@ -262,7 +260,7 @@ describe("mapCdxRows", () => {
   it("keeps the URL the index recorded, double slashes and all", async () => {
     const rows = [["https://mozilla.org//$USER", "20150905041534", "301"]];
 
-    const pages = await mapCdxRows(rows, "https://web.archive.org/web", "wayback", {
+    const pages = await mapCdxRows(rows, "https://web.archive.org/web", {
       batchSize: 50,
     });
 

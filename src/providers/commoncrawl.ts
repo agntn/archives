@@ -1,4 +1,5 @@
 import { FetchError, fetchData } from "../utils/_fetch.ts";
+import type { HttpHead } from "../utils/_content.ts";
 import type {
   ArchiveContentOptions,
   ArchiveContentResponse,
@@ -72,6 +73,12 @@ interface CrawlIndex {
   /** First and last capture of the crawl as archive digits, when collinfo dates it. */
   readonly from?: string;
   readonly to?: string;
+}
+
+interface CrawlContentRequest {
+  readonly index: CrawlIndex;
+  readonly wanted: string;
+  readonly options: Readonly<ArchiveContentOptions>;
 }
 
 interface DatedCrawl extends CrawlIndex {
@@ -276,10 +283,13 @@ function crawlForTimestamp(crawls: CrawlList, wanted: string): CrawlIndex {
 function commonCrawlContentResponse(
   capture: Readonly<CrawlCapture>,
   record: Readonly<CrawlRecordBody>,
-  collection: string,
-  wanted: string,
-  options: Readonly<ArchiveContentOptions>,
+  request: CrawlContentRequest,
 ): ArchiveContentResponse {
+  const {
+    index: { collectionName: collection },
+    wanted,
+    options,
+  } = request;
   const mime = record.mime ?? capture.mime;
   return createContentResponse(
     {
@@ -360,12 +370,11 @@ async function orFiles<T>(
 
 function decodedCrawlRecord(
   bytes: Uint8Array,
-  decodedTruncated: boolean,
-  recordTruncated: boolean,
-  maxBytes: number,
-  status: number | undefined,
-  contentType: string | undefined,
+  head: Readonly<HttpHead>,
+  limits: Readonly<{ truncated: boolean; maxBytes: number }>,
 ): Omit<CrawlRecordBody, "originHeaders"> {
+  const { status, contentType } = head;
+  const { maxBytes, truncated } = limits;
   const overflowed = bytes.byteLength > maxBytes;
   const body = overflowed ? bytes.subarray(0, maxBytes) : bytes;
   return {
@@ -373,7 +382,7 @@ function decodedCrawlRecord(
     data: body,
     bytes: body.byteLength,
     sha256: digestArchivedBody(body),
-    truncated: recordTruncated || decodedTruncated || overflowed,
+    truncated: truncated || overflowed,
     ...(status === undefined ? {} : { status }),
     ...(contentType ? { mime: contentType.split(";")[0]?.trim().toLowerCase() } : {}),
   };
@@ -469,7 +478,8 @@ export class CommonCrawlProvider extends BaseProvider<CommonCrawlOptions> {
       const index = await this.resolveIndex(options, (crawls) => crawlForTimestamp(crawls, wanted));
       collectionName = index.collectionName;
 
-      const captures = await this.findCaptures(index, target, wanted, options);
+      const request = { index, wanted, options };
+      const captures = await this.findCaptures(target, request);
       const capture = selectCapture(
         preferSameUrl(captures, url, (candidate) => candidate.url),
         wanted,
@@ -482,9 +492,8 @@ export class CommonCrawlProvider extends BaseProvider<CommonCrawlOptions> {
         );
       }
 
-      const maxBytes = options.originHeaders === "only" ? 1 : resolveMaxBytes(options);
-      const record = await this.readRecord(capture, options, maxBytes);
-      return commonCrawlContentResponse(capture, record, collectionName, wanted, options);
+      const record = await this.readRecord(capture, options);
+      return commonCrawlContentResponse(capture, record, request);
     } catch (error) {
       return createContentErrorResponse(error, "commoncrawl", { collection: collectionName });
     }
@@ -537,21 +546,17 @@ export class CommonCrawlProvider extends BaseProvider<CommonCrawlOptions> {
   }
 
   /**
-   * Lists the indexed captures of one exact URL, with their WARC coordinates.
-   * The row cap leaves enough captures to sort frequently crawled URLs before selection.
+   * A frequently crawled URL needs enough rows to choose the closest capture.
    *
-   * @param index - Crawl to ask.
-   * @param target - Target.
-   * @param wanted - Wanted.
-   * @param options - Options.
-   * @returns {Promise<CrawlCapture[]>} A promise resolving to the operation result.
+   * @param target - Exact URL to look up.
+   * @param request - Crawl, timestamp and read options.
+   * @returns {Promise<CrawlCapture[]>} Matching captures with their WARC coordinates.
    */
   private async findCaptures(
-    index: Readonly<CrawlIndex>,
     target: string,
-    wanted: string,
-    options: Readonly<ArchiveContentOptions>,
+    request: CrawlContentRequest,
   ): Promise<CrawlCapture[]> {
+    const { index, wanted, options } = request;
     const { records } = await fetchIndexRecords(index, contentQuery(target, wanted), options);
     return records
       .map((record) => crawlCapture(record, target))
@@ -559,24 +564,17 @@ export class CommonCrawlProvider extends BaseProvider<CommonCrawlOptions> {
   }
 
   /**
-   * Fetches one WARC record by byte range and unwraps the HTTP response inside it.
+   * The byte range covers the WARC record, not just the archived response.
    *
-   * @param capture - Capture.
-   * @param options - Options.
-   * @param maxBytes - Max Bytes.
-   * @returns {Promise<{
-    text: string;
-    bytes: number;
-    truncated: boolean;
-    status?: number;
-    mime?: string;
-  }>} A promise resolving to the operation result.
+   * @param capture - File and byte range from the index.
+   * @param options - Body limit and request settings.
+   * @returns {Promise<CrawlRecordBody>} The response inside the record.
    */
   private async readRecord(
     capture: Readonly<CrawlCapture>,
     options: Readonly<ArchiveContentOptions>,
-    maxBytes: number,
   ): Promise<CrawlRecordBody> {
+    const maxBytes = options.originHeaders === "only" ? 1 : resolveMaxBytes(options);
     const { start, length } = parseByteRange(capture);
 
     const fetchOptions = await createFetchOptions(
@@ -594,44 +592,31 @@ export class CommonCrawlProvider extends BaseProvider<CommonCrawlOptions> {
 
     // The record's own headers sit in front of the body, so the decompression
     // cap has to leave room for them or a small body would come back empty.
-    const record = await decompress(segment, withHeaderSlack(maxBytes), "gzip", length);
+    const record = await decompress(segment, withHeaderSlack(maxBytes), { maxInput: length });
     const parts = splitWarcRecord(record.bytes);
     if (!parts) {
       throw new Error("Common Crawl returned a record without a readable HTTP response");
     }
 
-    const { status, contentType, contentEncoding, transferEncoding } = parseHttpHeaders(
-      parts.httpHeaders,
-    );
+    const head = parseHttpHeaders(parts.httpHeaders);
     const originHeaders = parseOriginHeaders(parts.httpHeaders);
     if (options.originHeaders === "only") {
-      const unread = decodedCrawlRecord(
-        new Uint8Array(0),
-        true,
-        true,
-        maxBytes,
-        status,
-        contentType,
-      );
+      const unread = decodedCrawlRecord(new Uint8Array(0), head, { truncated: true, maxBytes });
       return { ...unread, originHeaders };
     }
 
     // A record keeps the response as it travelled: framing first, then whatever
     // encoding the server applied. Reading the text means undoing both, in that
     // order, or the page comes back as noise that looks like a charset problem.
-    const framed = /chunked/i.test(transferEncoding ?? "")
+    const framed = /chunked/i.test(head.transferEncoding ?? "")
       ? dechunkHttpBody(parts.body)
       : parts.body;
 
-    const decoded = await decodeContentEncoding(framed, contentEncoding, maxBytes);
-    const body = decodedCrawlRecord(
-      decoded.bytes,
-      decoded.truncated,
-      record.truncated,
+    const decoded = await decodeContentEncoding(framed, head.contentEncoding, maxBytes);
+    const body = decodedCrawlRecord(decoded.bytes, head, {
+      truncated: record.truncated || decoded.truncated,
       maxBytes,
-      status,
-      contentType,
-    );
+    });
     return { ...body, originHeaders };
   }
 }

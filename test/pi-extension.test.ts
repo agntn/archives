@@ -1,7 +1,6 @@
 import { readFileSync } from "node:fs";
 import { objectContaining, rangeDescription, stringContaining } from "./_matchers";
 import type {
-  AgentToolResult,
   ExtensionAPI,
   ExtensionCommandContext,
   ExtensionContext,
@@ -119,13 +118,7 @@ type CapturedRuntime = {
 
 type ExecutableTool = {
   parameters: { properties?: Record<string, unknown> };
-  execute: (
-    toolCallId: string,
-    params: Readonly<Record<string, unknown>>,
-    signal: AbortSignal | undefined,
-    onUpdate: undefined,
-    ctx: ExtensionContext,
-  ) => Promise<AgentToolResult<unknown>>;
+  execute: ToolDefinition["execute"];
 };
 
 async function loadExtension(): Promise<CapturedRuntime> {

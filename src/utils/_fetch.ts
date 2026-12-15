@@ -118,11 +118,14 @@ async function errorBody(response: Readonly<Response>): Promise<string> {
 
 /* One attempt: a response below 400 or the failure to retry. A caller abort throws at once. */
 async function attempt(
-  url: string,
-  method: string,
+  request: {
+    readonly url: string;
+    readonly method: string;
+    readonly milliseconds: number | undefined;
+  },
   options: Readonly<FetchOptions>,
-  milliseconds: number | undefined,
 ): Promise<Response | FetchError> {
+  const { url, method, milliseconds } = request;
   let response: Response;
   try {
     response = await fetch(url, {
@@ -175,11 +178,11 @@ export async function fetchResponse(
 ): Promise<Response> {
   const method = (options.method ?? "GET").toUpperCase();
   const url = requestURL(request, options);
-  const milliseconds = timeoutMilliseconds(options.timeout);
+  const target = { url, method, milliseconds: timeoutMilliseconds(options.timeout) };
 
   for (let retries = options.retry ?? 1; ; retries--) {
     options.signal?.throwIfAborted();
-    const outcome = await attempt(url, method, options, milliseconds);
+    const outcome = await attempt(target, options);
     if (outcome instanceof Response) return outcome;
     if (!shouldRetry(outcome, retries, options.retryStatusCodes)) {
       reportFailure(outcome, method, options);

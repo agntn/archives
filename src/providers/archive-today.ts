@@ -194,10 +194,12 @@ export class ArchiveTodayProvider extends BaseProvider<ArchiveTodayOptions> {
 
       const snapshotUrl = new URL(capture.snapshot);
       const body = await fetchBody(
-        snapshotUrl.origin,
-        `${snapshotUrl.pathname}${snapshotUrl.search}`,
+        {
+          baseURL: snapshotUrl.origin,
+          path: `${snapshotUrl.pathname}${snapshotUrl.search}`,
+          policy: ARCHIVE_TODAY_PLAYBACK_POLICY,
+        },
         options,
-        ARCHIVE_TODAY_PLAYBACK_POLICY,
       );
       if (!body.capturedAt) {
         throw new Error(

@@ -162,7 +162,9 @@ export class WaybackProvider extends BaseProvider<WaybackOptions> {
       const options = await this.resolveOptions(reqOptions);
       const params = waybackQuery(domain, options);
       const { rows, sent, cursor, exhausted } = await fetchListing(params, options);
-      const pages: ArchivedPage[] = await mapCdxRows(rows, `${BASE_URL}/web`, "wayback", options);
+      const pages: ArchivedPage[] = await mapCdxRows(rows, `${BASE_URL}/web`, {
+        batchSize: options.batchSize,
+      });
 
       return createSuccessResponse(pages, "wayback", {
         queryParams: sent,
@@ -204,7 +206,7 @@ export class WaybackProvider extends BaseProvider<WaybackOptions> {
       try {
         captures = await this.findCaptures(target, wanted, options);
       } catch (error) {
-        return await this.readPinned(url, wanted, options, error);
+        return await this.readPinned(pinnedCapture(url, wanted), error, options);
       }
 
       const capture = selectCapture(
@@ -244,12 +246,10 @@ export class WaybackProvider extends BaseProvider<WaybackOptions> {
    * index to choose, and its failure stays the answer.
    */
   private async readPinned(
-    url: string,
-    wanted: string,
-    options: Readonly<ArchiveContentOptions>,
+    pinned: PinnedCapture | undefined,
     indexError: unknown,
+    options: Readonly<ArchiveContentOptions>,
   ): Promise<ArchiveContentResponse> {
-    const pinned = pinnedCapture(url, wanted);
     if (!pinned || options.signal?.aborted) throw indexError;
 
     const content = await readPlaybackCapture({
@@ -270,7 +270,7 @@ export class WaybackProvider extends BaseProvider<WaybackOptions> {
       throw indexError;
     }
 
-    return createContentResponse(content, "wayback", { requestedTimestamp: wanted });
+    return createContentResponse(content, "wayback", { requestedTimestamp: pinned.stamp });
   }
 
   /**
@@ -341,11 +341,13 @@ export class WaybackProvider extends BaseProvider<WaybackOptions> {
   }
 }
 
+interface PinnedCapture {
+  readonly original: string;
+  readonly stamp: string;
+}
+
 /* The capture a full URL and a full 14-digit timestamp name without the index. */
-function pinnedCapture(
-  url: string,
-  wanted: string,
-): { original: string; stamp: string } | undefined {
+function pinnedCapture(url: string, wanted: string): PinnedCapture | undefined {
   const original = url.trim();
   if (!/^\d{14}$/u.test(wanted) || !/^https?:\/\//iu.test(original)) return undefined;
   return { original, stamp: wanted };
