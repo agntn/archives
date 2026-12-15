@@ -843,6 +843,7 @@ describe("archive-it content", () => {
 
 describe("archive-today content", () => {
   const timemap = `
+    <https://example.com/>; rel="original",
     <http://archive.md/20190101000000/https://example.com/>; rel="first memento"; datetime="Tue, 01 Jan 2019 00:00:00 GMT",
     <http://archive.md/20200606060606/https://example.com/>; rel="memento"; datetime="Sat, 06 Jun 2020 06:06:06 GMT",
     <http://archive.md/20210326214327/https://example.com/>; rel="last memento"; datetime="Fri, 26 Mar 2021 21:43:27 GMT"
@@ -953,6 +954,7 @@ describe("archive-today content", () => {
    */
   it("reads a capture when the target carries a URL fragment", async () => {
     fetchMock.mockResolvedValueOnce(`
+    <https://example.com/>; rel="original",
     <http://archive.md/20200606060606/https://example.com/>; rel="first memento"; datetime="Sat, 06 Jun 2020 06:06:06 GMT",
     <http://archive.md/20210101000000/https://sample@example.com/>; rel="last memento"; datetime="Fri, 01 Jan 2021 00:00:00 GMT"
     `);
@@ -1500,7 +1502,8 @@ describe("origin headers", () => {
 
   it("says so when the archive replays its own page", async () => {
     fetchMock.mockResolvedValue(
-      '<http://archive.md/20210326214327/https://example.com/>; rel="memento"; datetime="Fri, 26 Mar 2021 21:43:27 GMT"',
+      `<https://example.com/>; rel="original",
+      <http://archive.md/20210326214327/https://example.com/>; rel="memento"; datetime="Fri, 26 Mar 2021 21:43:27 GMT"`,
     );
     rawMock.mockImplementation(async () =>
       rawResponse("wrapper", {

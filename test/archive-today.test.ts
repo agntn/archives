@@ -60,6 +60,7 @@ describe("archive.today", () => {
   it("sorts the timemap before the limit when the newest come first", async () => {
     vi.mocked(fetchData).mockResolvedValueOnce(
       [
+        `<https://example.com/about>; rel="original"`,
         `<http://archive.md/20140101030405/https://example.com/about>; rel="memento"; datetime="Wed, 01 Jan 2014 03:04:05 GMT"`,
         `<http://archive.md/20200101030405/https://example.com/about>; rel="last memento"; datetime="Wed, 01 Jan 2020 03:04:05 GMT"`,
       ].join(",\n"),
@@ -77,6 +78,7 @@ describe("archive.today", () => {
   it("drops captures dated past the clock", async () => {
     vi.mocked(fetchData).mockResolvedValueOnce(
       [
+        `<https://example.com/>; rel="original"`,
         `<http://archive.md/20200101030405/https://example.com/>; rel="memento"; datetime="Wed, 01 Jan 2020 03:04:05 GMT"`,
         `<http://archive.md/20991231145959/http://example.com/>; rel="last memento"; datetime="Thu, 31 Dec 2099 14:59:59 GMT"`,
       ].join(",\n"),
@@ -90,7 +92,8 @@ describe("archive.today", () => {
   /** The timemap filter matches the target without a scheme, so HTTPS captures stay. */
   it("keeps HTTPS captures of a ported host asked for without a scheme", async () => {
     vi.mocked(fetchData).mockResolvedValueOnce(
-      `<http://archive.md/20140101030405/https://example.com:8443/>; rel="memento"; datetime="Wed, 01 Jan 2014 03:04:05 GMT"`,
+      `<https://example.com:8443/>; rel="original",
+      <http://archive.md/20140101030405/https://example.com:8443/>; rel="memento"; datetime="Wed, 01 Jan 2014 03:04:05 GMT"`,
     );
 
     const result = await createArchiveToday().snapshots("example.com:8443");
@@ -102,7 +105,8 @@ describe("archive.today", () => {
     const originalUrl = "http://example.com/path//?next=//cdn.example/";
     const snapshotUrl = `http://archive.md/20140101030405/${originalUrl}`;
     vi.mocked(fetchData).mockResolvedValueOnce(
-      `<${snapshotUrl}>; rel="memento"; datetime="Wed, 01 Jan 2014 03:04:05 GMT"`,
+      `<${originalUrl}>; rel="original",
+      <${snapshotUrl}>; rel="memento"; datetime="Wed, 01 Jan 2014 03:04:05 GMT"`,
     );
 
     const archive = createArchiveClient(createArchiveToday());
@@ -121,6 +125,7 @@ describe("archive.today", () => {
    */
   it("lifts an init-level limit for the windowed fetch and restores it after the filter", async () => {
     const mockTimemapResponse = `
+    <https://example.com/>; rel="original",
     <http://archive.md/20180101000000/https://example.com/>; rel="memento"; datetime="Mon, 01 Jan 2018 00:00:00 GMT",
     <http://archive.md/20190601000000/https://example.com/>; rel="memento"; datetime="Sat, 01 Jun 2019 00:00:00 GMT",
     <http://archive.md/20190901000000/https://example.com/>; rel="memento"; datetime="Sun, 01 Sep 2019 00:00:00 GMT"
@@ -136,6 +141,7 @@ describe("archive.today", () => {
 
   it("falls back to the snapshot URL stamp when a memento datetime is unreadable", async () => {
     const mockTimemapResponse = `
+    <https://example.com/>; rel="original",
     <http://archive.md/20140101030405/https://example.com/>; rel="memento"; datetime="not a date",
     <http://archive.md/201503081/https://example.com/>; rel="memento"; datetime="also not a date",
     <http://archive.md/20160810200921/https://example.com/>; rel="memento"; datetime="Wed, 10 Aug 2016 20:09:21 GMT"
@@ -185,6 +191,7 @@ describe("archive.today", () => {
 
   it("parses a single-capture timemap labeled first last memento", async () => {
     const mockTimemapResponse = `
+    <https://example.com/>; rel="original",
     <http://archive.md/20160810200921/https://example.com/>; rel="first last memento"; datetime="Wed, 10 Aug 2016 20:09:21 GMT"
     `;
 
@@ -241,23 +248,28 @@ describe("archive.today", () => {
     expect(result.error).toBe("404 Not Found");
   });
 
-  it.each(["", "<html>please solve this captcha</html>"])(
-    "reports a failed listing when the timemap endpoint returns %j",
-    async (body) => {
-      vi.mocked(fetchData).mockResolvedValueOnce(body);
+  it.each([
+    "",
+    "<html>please solve this captcha</html>",
+    `<https://example.com/>; rel="original"`,
+    `<http://archive.md/20140101030405/https://other.example/>; rel="memento"; datetime="Wed, 01 Jan 2014 03:04:05 GMT"`,
+    `<html><pre><https://example.com/>; rel="original",
+    <http://archive.md/20140101030405/https://example.com/>; rel="memento"; datetime="Wed, 01 Jan 2014 03:04:05 GMT"</pre></html>`,
+  ])("reports a failed listing when the timemap endpoint returns %j", async (body) => {
+    vi.mocked(fetchData).mockResolvedValueOnce(body);
 
-      const result = await createArchiveClient(createArchiveToday()).snapshots("example.com");
+    const result = await createArchiveClient(createArchiveToday()).snapshots("example.com");
 
-      expect(result.success).toBe(false);
-      expect(result.error).toContain("timemap");
-      expect(result.pages).toEqual([]);
-      expect(result._meta?.source).toBe("archive-today");
-    },
-  );
+    expect(result.success).toBe(false);
+    expect(result.error).toContain("timemap");
+    expect(result.pages).toEqual([]);
+    expect(result._meta?.source).toBe("archive-today");
+  });
 
   it("keeps a valid listing empty when every capture is in the future", async () => {
     vi.mocked(fetchData).mockResolvedValueOnce(
-      `<http://archive.md/20991231145959/http://example.com/>; rel="last memento"; datetime="Thu, 31 Dec 2099 14:59:59 GMT"`,
+      `<https://archive.is/timemap/http://example.com/>; rel="timemap",
+      <http://archive.md/20991231145959/http://example.com/>; rel="last memento"; datetime="Thu, 31 Dec 2099 14:59:59 GMT"`,
     );
 
     const result = await createArchiveToday().snapshots("example.com");

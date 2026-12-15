@@ -75,6 +75,13 @@ function missingCaptureResponse(target: string, wanted: string): ArchiveContentR
   );
 }
 
+function isTimemap(body: string): boolean {
+  return (
+    /^\s*<https?:\/\/[^<>]+>;/iu.test(body) &&
+    /(?:^|,)\s*<https?:\/\/[^<>]+>;\s*rel="(?:original|timemap)"/iu.test(body)
+  );
+}
+
 function archiveTodayPage(
   match: readonly string[],
   target: string,
@@ -270,32 +277,31 @@ export class ArchiveTodayProvider extends BaseProvider<ArchiveTodayOptions> {
       return [];
     }
 
-    // Memento link header format:
-    // <http://archive.md/20140101030405/https://example.com/>; rel="memento"; datetime="Wed, 01 Jan 2014 03:04:05 GMT"
-    const pages: ArchivedPage[] = [];
-    const mementoRegex =
-      /<(https?:\/\/archive\.(?:is|today|md|ph)\/([0-9]{8,14})\/((?:https?:\/\/)?[^>]+))>;\s*rel="(?:(?:first|last)\s+)*memento";\s*datetime="([^"]+)"/g;
-
-    let mementoMatch;
-    let foundMemento = false;
-    const latest = latestPossibleCapture();
-
-    while ((mementoMatch = mementoRegex.exec(timemapResponse)) !== null) {
-      foundMemento = true;
-      const page = archiveTodayPage(mementoMatch, target, pages.length);
-      if (page && Date.parse(page.timestamp) <= latest) {
-        pages.push(page);
-      }
-    }
-
-    if (!foundMemento) {
-      throw new Error(
-        "Archive.today returned no readable timemap. Its bot protection may have blocked the request.",
-      );
-    }
-
-    return pages;
+    return parseTimemap(timemapResponse, target);
   }
+}
+
+function parseTimemap(body: string, target: string): ArchivedPage[] {
+  const mementoRegex =
+    /<(https?:\/\/archive\.(?:is|today|md|ph)\/([0-9]{8,14})\/((?:https?:\/\/)?[^>]+))>;\s*rel="(?:(?:first|last)\s+)*memento";\s*datetime="([^"]+)"/g;
+
+  let match = isTimemap(body) ? mementoRegex.exec(body) : null;
+  if (!match) {
+    throw new Error(
+      "Archive.today returned no readable timemap. Its bot protection may have blocked the request.",
+    );
+  }
+
+  const pages: ArchivedPage[] = [];
+  const latest = latestPossibleCapture();
+  do {
+    const page = archiveTodayPage(match, target, pages.length);
+    if (page && Date.parse(page.timestamp) <= latest) {
+      pages.push(page);
+    }
+  } while ((match = mementoRegex.exec(body)) !== null);
+
+  return pages;
 }
 
 export default function archiveToday(
