@@ -1,4 +1,5 @@
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import {
   cpSync,
   existsSync,
@@ -12,6 +13,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createInterface } from "node:readline";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { Client, type VersionNegotiationMode } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
@@ -258,7 +260,7 @@ describe.skipIf(!existsSync(join(root, "dist/cli.mjs")))("archives mcp config", 
   ].join("");
 
   /* Serves one tool call from `browsed` and returns the roots whose config ran. */
-  function configRoots(dist: boolean, args: readonly string[] = ["mcp"]): string[] {
+  async function configRoots(dist: boolean, args: readonly string[] = ["mcp"]): Promise<string[]> {
     const sandbox = mkdtempSync(join(tmpdir(), "archives-mcp-"));
     const log = join(sandbox, "runs.log");
     try {
@@ -269,29 +271,46 @@ describe.skipIf(!existsSync(join(root, "dist/cli.mjs")))("archives mcp config", 
           `import { appendFileSync } from "node:fs";\nappendFileSync(${JSON.stringify(log)}, ${JSON.stringify(`${dir}\n`)});\nexport default {};\n`,
         );
       }
-      const { status, stdout } = bin(args, {
+      const child = spawn(process.execPath, [join(root, "dist/cli.mjs"), ...args], {
         cwd: join(sandbox, "browsed"),
-        env: { HOME: join(sandbox, "home"), ...(dist ? { ARCHIVES_DIST: "1" } : {}) },
-        input: call,
+        env: { ...env, HOME: join(sandbox, "home"), ...(dist ? { ARCHIVES_DIST: "1" } : {}) },
+        stdio: ["pipe", "pipe", "inherit"],
+        timeout: 20_000,
       });
-      expect(status).toBe(0);
-      expect(stdout).toContain('"id":2');
+      const closed = once(child, "close");
+      const lines = createInterface({ input: child.stdout });
+      child.stdin.write(call);
+      let answered = false;
+      try {
+        for await (const line of lines) {
+          const reply = JSON.parse(line) as { id?: number };
+          if (reply.id === 2) {
+            answered = true;
+            break;
+          }
+        }
+        expect(answered).toBe(true);
+      } finally {
+        child.stdin.end();
+        await closed;
+      }
+      expect(child.exitCode).toBe(0);
       return existsSync(log) ? readFileSync(log, "utf8").split("\n").filter(Boolean) : [];
     } finally {
       rmSync(sandbox, { recursive: true, force: true });
     }
   }
 
-  it("runs the home config from the bundle, never the client's cwd", () => {
-    expect(configRoots(true)).toEqual(["home"]);
+  it("runs the home config from the bundle, never the client's cwd", async () => {
+    expect(await configRoots(true)).toEqual(["home"]);
   });
 
-  it.skipIf(!stripsTypes)("runs the home config from the source too", () => {
-    expect(configRoots(false)).toEqual(["home"]);
+  it.skipIf(!stripsTypes)("runs the home config from the source too", async () => {
+    expect(await configRoots(false)).toEqual(["home"]);
   });
 
-  it("runs the home config after an option terminator", () => {
-    expect(configRoots(true, ["mcp", "--"])).toEqual(["home"]);
+  it("runs the home config after an option terminator", async () => {
+    expect(await configRoots(true, ["mcp", "--"])).toEqual(["home"]);
   });
 });
 
