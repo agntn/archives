@@ -10,6 +10,7 @@ import {
   gzipSync,
   zstdCompressSync,
 } from "node:zlib";
+import { invokeTool } from "@agntn/tools";
 import { describe, it, expect, vi, beforeEach } from "vite-plus/test";
 import { fetchData, fetchResponse } from "../src/utils/_fetch";
 import { rawResponse } from "./_responses";
@@ -22,6 +23,7 @@ import createWebcite from "../src/providers/webcite";
 import createArchiveIt from "../src/providers/archive-it";
 import { fetchBody, htmlToText, unwrapSnapshotUrl } from "../src/utils";
 import { preferSameUrl } from "../src/utils/_content";
+import { contentTool } from "../src/tools";
 
 vi.mock("../src/utils/_fetch", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../src/utils/_fetch")>()),
@@ -1942,6 +1944,20 @@ describe("capture bytes", () => {
 
     expect(new TextDecoder().decode(response.content?.body)).toBe(page);
     expect(response.content?.sha256).toBe(sha256Hex(page));
+  });
+
+  it("skips only the capture cancelled while both calls wait for the executors", async () => {
+    servePng();
+    const controller = new AbortController();
+    const params = { target: "https://example.com/a.png", provider: "wayback" };
+    const { signal } = controller;
+    const cancelled = invokeTool(contentTool, { ...params, path: "cancelled.png" }, { signal });
+    const kept = invokeTool(contentTool, { ...params, path: "kept.png" });
+    controller.abort();
+
+    await Promise.all([expect(cancelled).rejects.toBe(signal.reason), kept]);
+    expect(await readdir(root)).toEqual(["kept.png"]);
+    expect(new Uint8Array(await readFile(join(root, "kept.png")))).toEqual(png);
   });
 
   it("writes a binary capture to a new file whose hash is the one reported", async () => {
