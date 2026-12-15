@@ -257,7 +257,7 @@ describe("archives OMP extension", () => {
     const answer = result.content.map((part) => (part.type === "text" ? part.text : "")).join("");
     expect(answer).toContain('[provider=wayback] 1 snapshot(s) for "example.com"');
     expect(answer).toContain(
-      '\n\n[provider=wayback] 0 snapshot(s) for "example.org"\nNo snapshots.',
+      '\n\n[provider=wayback] 0 snapshot(s) for "example.org"; collapse=urlkey\nNo snapshots.',
     );
   });
 

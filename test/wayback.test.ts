@@ -3,6 +3,7 @@ import { describe, it, expect, vi, beforeEach } from "vite-plus/test";
 import { fetchData } from "../src/utils/_fetch";
 import { createArchive, resetConfig } from "../src";
 import createWayback from "../src/providers/wayback";
+import { snapshotArchives, snapshotManyArchives } from "../src/tool-operations";
 
 vi.mock("../src/utils/_fetch", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../src/utils/_fetch")>()),
@@ -140,6 +141,46 @@ describe("wayback machine", () => {
     await createArchive(createWayback()).snapshots(target);
 
     expect(vi.mocked(fetchData).mock.calls[0]?.[1]?.params).toMatchObject({ collapse });
+  });
+
+  it.each([
+    [undefined, "timestamp:4"],
+    ["none", "none"],
+    ["digest", "digest"],
+    ["digest\n\u202Erow", "digest row"],
+  ])("shows the grouping even with just one capture (case %#)", async (collapse, expected) => {
+    vi.mocked(fetchData).mockResolvedValueOnce([
+      ["original", "timestamp", "statuscode"],
+      ["https://example.org/post", "20240102030405", "200"],
+    ]);
+
+    const result = await snapshotArchives({
+      provider: "wayback",
+      target: "https://example.org/post",
+      from: "202401",
+      limit: 5,
+      collapse,
+    });
+
+    expect(result.content[0]?.text).toContain(
+      `1 snapshot(s) for "https://example.org/post"; window=202401..; collapse=${expected}`,
+    );
+  });
+
+  it("names each target's grouping even when both listings are empty", async () => {
+    vi.mocked(fetchData).mockResolvedValue([["original", "timestamp", "statuscode"]]);
+
+    const result = await snapshotManyArchives({
+      provider: "wayback",
+      targets: ["https://example.org/", "https://example.org/post"],
+    });
+
+    expect(result.content[0]?.text).toContain(
+      '0 snapshot(s) for "https://example.org/"; collapse=urlkey',
+    );
+    expect(result.content[0]?.text).toContain(
+      '0 snapshot(s) for "https://example.org/post"; collapse=timestamp:4',
+    );
   });
 
   it("passes CDX collapse and filter options", async () => {
