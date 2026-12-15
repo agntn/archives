@@ -4,7 +4,7 @@
  * own facade, and validation then accepts any value.
  */
 
-import { defineTool, sanitizeLine, Type, type ToolDefinition } from "@agntn/tools";
+import { defineTool, lazy, sanitizeLine, Type, type ToolDefinition } from "@agntn/tools";
 import {
   CAPTURE_ORDERS,
   CONTENT_FORMAT_HINT,
@@ -40,22 +40,8 @@ import {
   SNAPSHOT_TO_HINT,
 } from "./tool-contract.ts";
 
-type ToolOperations = typeof import("./tool-operations.ts");
-
-let operations: Promise<ToolOperations> | undefined;
-
-/**
- * Loads the executors once. A failed load isn't cached, so a broken `dist` doesn't stick.
- *
- * @returns {Promise<ToolOperations>} The executors.
- */
-export function loadOperations(): Promise<ToolOperations> {
-  operations ??= import("./tool-operations.ts").catch((error: unknown) => {
-    operations = undefined;
-    throw error;
-  });
-  return operations;
-}
+/** Calls share the import, not the cancellation signal. */
+export const loadOperations = lazy(() => import("./tool-operations.ts"));
 
 const retries = Type.Optional(
   Type.Integer({
@@ -190,7 +176,8 @@ export const snapshotsTool = defineTool({
     { additionalProperties: false },
   ),
   cli: { positional: ["target"], description: "List the captures of a domain or URL" },
-  execute: async (params, { signal }) => (await loadOperations()).snapshotArchives(params, signal),
+  execute: async (params, { signal }) =>
+    (await loadOperations(signal)).snapshotArchives(params, signal),
 });
 
 /** archives_snapshots for a list: the same options, one block and one item per target. */
@@ -220,7 +207,7 @@ export const snapshotsManyTool = defineTool({
     { additionalProperties: false },
   ),
   execute: async (params, { signal }) =>
-    (await loadOperations()).snapshotManyArchives(params, signal),
+    (await loadOperations(signal)).snapshotManyArchives(params, signal),
 });
 
 /** Not idempotent: the newest capture changes as archives keep capturing. */
@@ -286,7 +273,8 @@ export const contentTool = defineTool({
     { additionalProperties: false },
   ),
   cli: { positional: ["target"], description: "Read the body of one archived capture" },
-  execute: async (params, { signal }) => (await loadOperations()).contentArchives(params, signal),
+  execute: async (params, { signal }) =>
+    (await loadOperations(signal)).contentArchives(params, signal),
 });
 
 export const diffTool = defineTool({
@@ -368,7 +356,8 @@ export const diffTool = defineTool({
     positional: ["target", "before", "after"],
     description: "Compare two captures of one URL from the same archive",
   },
-  execute: async (params, { signal }) => (await loadOperations()).diffArchives(params, signal),
+  execute: async (params, { signal }) =>
+    (await loadOperations(signal)).diffArchives(params, signal),
 });
 
 export const providersTool = defineTool({
@@ -383,7 +372,7 @@ export const providersTool = defineTool({
   effect: "read",
   input: Type.Object({}),
   cli: { description: "List the providers and whether Perma.cc has a key" },
-  execute: async () => (await loadOperations()).listArchiveProviders(),
+  execute: async (_, { signal }) => (await loadOperations(signal)).listArchiveProviders(),
 });
 
 /** The archive tools, in the order every surface lists them. */
