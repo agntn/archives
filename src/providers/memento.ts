@@ -119,12 +119,15 @@ async function missMetadata(
 ): Promise<Record<string, unknown>> {
   const timeout = Math.min(options.timeout ?? ABOUT_TIMEOUT, ABOUT_TIMEOUT);
   try {
-    const about = await fetchBody(baseURL, "/about", {
-      maxBytes: MAX_ABOUT_BYTES,
-      retries: 0,
-      signal: options.signal,
-      timeout,
-    });
+    const about = await fetchBody(
+      { baseURL, path: "/about" },
+      {
+        maxBytes: MAX_ABOUT_BYTES,
+        retries: 0,
+        signal: options.signal,
+        timeout,
+      },
+    );
     if (about.status !== 200) return { aggregatorMiss: true };
     return { aggregatorMiss: true, failingUpstreams: failingUpstreams(about.text) };
   } catch {
@@ -293,9 +296,9 @@ function playbackMetadata(playback: MementoPlayback): Record<string, unknown> {
 function mementoContentResponse(
   capture: Readonly<MementoCapture>,
   playback: MementoPlayback,
-  wanted: string | undefined,
-  options: Readonly<ArchiveContentOptions>,
+  request: Readonly<{ wanted: string; options: Readonly<ArchiveContentOptions> }>,
 ): ArchiveContentResponse {
+  const { wanted, options } = request;
   const { baseURL, body, proxyFallback } = playback;
   const servedDifferent = body.capturedAt !== capture.page.timestamp;
   return createContentResponse(
@@ -413,7 +416,7 @@ export class MementoProvider extends BaseProvider<MementoOptions> {
       }
 
       const playback = await this.readCapture(capture, options);
-      return mementoContentResponse(capture, playback, wanted, options);
+      return mementoContentResponse(capture, playback, { wanted, options });
     } catch (error) {
       return createContentErrorResponse(error, "memento");
     }
@@ -432,19 +435,23 @@ export class MementoProvider extends BaseProvider<MementoOptions> {
     try {
       const snapshot = this.rawSnapshotURL(capture.page.snapshot);
       const body = await fetchBody(
-        snapshot.origin,
-        `${snapshot.pathname}${snapshot.search}`,
+        {
+          baseURL: snapshot.origin,
+          path: `${snapshot.pathname}${snapshot.search}`,
+          policy: { assertURL: (candidate) => assertSafePlaybackURL(candidate) },
+        },
         options,
-        { assertURL: (candidate) => assertSafePlaybackURL(candidate) },
       );
       if (!body.capturedAt) throw new Error("Direct playback did not identify its capture time");
       return { body: { ...body, capturedAt: body.capturedAt }, baseURL, proxyFallback: false };
     } catch {
       const body = await fetchBody(
-        baseURL,
-        `/memento/proxy/${capture.timestamp}/${encodeURIComponent(capture.page.url)}`,
+        {
+          baseURL,
+          path: `/memento/proxy/${capture.timestamp}/${encodeURIComponent(capture.page.url)}`,
+          policy: { assertURL: (candidate) => assertSafePlaybackURL(candidate, localOrigin) },
+        },
         options,
-        { assertURL: (candidate) => assertSafePlaybackURL(candidate, localOrigin) },
       );
       if (!body.capturedAt) throw new Error("Memento playback did not identify its capture time");
       return { body: { ...body, capturedAt: body.capturedAt }, baseURL, proxyFallback: true };

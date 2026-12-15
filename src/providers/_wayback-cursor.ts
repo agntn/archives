@@ -187,12 +187,18 @@ export async function pageRequest(
   };
 }
 
+interface CdxAnswer {
+  readonly header: Row;
+  readonly rows: readonly Row[];
+  readonly resumeKey?: string;
+}
+
 /**
  * Splits a JSON answer into its header, its rows and the resume key printed after them.
  * @param response - Parsed `output=json` body
- * @returns {{ header: Row; rows: Row[]; resumeKey?: string }} The parts
+ * @returns {CdxAnswer} The parts
  */
-function splitAnswer(response: unknown): { header: Row; rows: Row[]; resumeKey?: string } {
+function splitAnswer(response: unknown): CdxAnswer {
   if (!Array.isArray(response) || response.length === 0) return { header: [], rows: [] };
   const [header, ...rest] = response as Row[];
   const gap = rest.findIndex((row) => Array.isArray(row) && row.length === 0);
@@ -242,22 +248,18 @@ function rowsHash(rows: readonly Row[]): string {
 
 /**
  * How many rows of a resumed answer an earlier page already listed.
- * @param rows - Rows of the resumed answer
+ * @param answer - The resumed answer
  * @param keyOf - Key reader
- * @param position - The cursor's position
- * @param cut - CDX stopped the answer early, so rows at the key may be missing
+ * @param request - The page's request
  * @returns {number | undefined} The count to drop, or nothing when the answer stopped inside them
  * @throws {Error} When those rows changed, so the index moved under the cursor
  */
-function listedCount(
-  rows: readonly Row[],
-  keyOf: KeyOf,
-  position: Position | undefined,
-  cut: boolean,
-): number | undefined {
+function listedCount(answer: CdxAnswer, keyOf: KeyOf, request: PageRequest): number | undefined {
+  const { position } = request;
   if (!position || position.s === 0) return 0;
+  const { rows, resumeKey } = answer;
   const tied = leadingAt(rows, keyOf, position.k);
-  if (tied < position.s && cut && tied === rows.length) return undefined;
+  if (tied < position.s && resumeKey !== undefined && tied === rows.length) return undefined;
   if (tied < position.s || rowsHash(rows.slice(0, position.s)) !== position.h) {
     throw new Error(STALE);
   }
@@ -311,9 +313,10 @@ async function stoppedPage(resumeKey: string, request: PageRequest): Promise<Pag
  * @throws {Error} When the index changed under the cursor
  */
 export async function readPage(response: unknown, request: PageRequest): Promise<Page> {
-  const { header, rows, resumeKey } = splitAnswer(response);
+  const answer = splitAnswer(response);
+  const { header, rows, resumeKey } = answer;
   const keyOf = keyReader(header);
-  const skip = listedCount(rows, keyOf, request.position, resumeKey !== undefined);
+  const skip = listedCount(answer, keyOf, request);
   if (skip === undefined) return { rows: [], exhausted: false };
   const page = rows.slice(skip, skip + request.limit);
   if (!resumeKey && rows.length <= skip + request.limit) return { rows: page, exhausted: true };

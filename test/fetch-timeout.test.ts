@@ -524,7 +524,10 @@ describe("native fetch client", () => {
       },
     });
     answer(new Response(body, { headers: { "content-type": "text/plain" } }));
-    const read = await fetchBody("https://example.com", "/capture", { maxBytes: 15, retries: 0 });
+    const read = await fetchBody(
+      { baseURL: "https://example.com", path: "/capture" },
+      { maxBytes: 15, retries: 0 },
+    );
     expect(read).toMatchObject({ text: "012345678901234", bytes: 15, truncated: true });
     expect(cancelled).toBe(true);
     expect(pulls).toBeLessThan(5);
