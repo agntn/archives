@@ -1037,15 +1037,14 @@ describe("archive-today content", () => {
     expect(response.error).toContain("bot-protection");
   });
 
-  it("reports an archive with no capture of the URL", async () => {
-    fetchMock.mockResolvedValueOnce("");
+  it("reports a blocked timemap before attempting playback", async () => {
+    fetchMock.mockResolvedValueOnce("<html>please solve this captcha</html>");
 
-    const response = await createArchive(createArchiveToday()).content(
-      "https://example.com/missing",
-    );
+    const response = await createArchive(createArchiveToday()).content("example.com");
 
     expect(response.success).toBe(false);
-    expect(response.error).toContain("No Archive.today capture");
+    expect(response.error).toContain("timemap");
+    expect(rawMock).not.toHaveBeenCalled();
   });
 });
 

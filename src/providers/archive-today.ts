@@ -277,15 +277,21 @@ export class ArchiveTodayProvider extends BaseProvider<ArchiveTodayOptions> {
       /<(https?:\/\/archive\.(?:is|today|md|ph)\/([0-9]{8,14})\/((?:https?:\/\/)?[^>]+))>;\s*rel="(?:(?:first|last)\s+)*memento";\s*datetime="([^"]+)"/g;
 
     let mementoMatch;
-    let index = 0;
+    let foundMemento = false;
     const latest = latestPossibleCapture();
 
     while ((mementoMatch = mementoRegex.exec(timemapResponse)) !== null) {
-      const page = archiveTodayPage(mementoMatch, target, index);
+      foundMemento = true;
+      const page = archiveTodayPage(mementoMatch, target, pages.length);
       if (page && Date.parse(page.timestamp) <= latest) {
         pages.push(page);
-        index++;
       }
+    }
+
+    if (!foundMemento) {
+      throw new Error(
+        "Archive.today returned no readable timemap. Its bot protection may have blocked the request.",
+      );
     }
 
     return pages;

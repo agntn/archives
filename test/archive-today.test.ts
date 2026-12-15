@@ -241,16 +241,28 @@ describe("archive.today", () => {
     expect(result.error).toBe("404 Not Found");
   });
 
-  it("handles empty response from both APIs", async () => {
-    // Memento API returns empty response
-    vi.mocked(fetchData).mockResolvedValueOnce("");
+  it.each(["", "<html>please solve this captcha</html>"])(
+    "reports a failed listing when the timemap endpoint returns %j",
+    async (body) => {
+      vi.mocked(fetchData).mockResolvedValueOnce(body);
 
-    const archiveInstance = createArchiveToday();
-    const archive = createArchiveClient(archiveInstance);
-    const result = await archive.snapshots("empty-domain-test.com");
+      const result = await createArchiveClient(createArchiveToday()).snapshots("example.com");
+
+      expect(result.success).toBe(false);
+      expect(result.error).toContain("timemap");
+      expect(result.pages).toEqual([]);
+      expect(result._meta?.source).toBe("archive-today");
+    },
+  );
+
+  it("keeps a valid listing empty when every capture is in the future", async () => {
+    vi.mocked(fetchData).mockResolvedValueOnce(
+      `<http://archive.md/20991231145959/http://example.com/>; rel="last memento"; datetime="Thu, 31 Dec 2099 14:59:59 GMT"`,
+    );
+
+    const result = await createArchiveToday().snapshots("example.com");
 
     expect(result.success).toBe(true);
     expect(result.pages).toEqual([]);
-    expect(result._meta?.source).toBe("archive-today");
   });
 });
