@@ -1649,9 +1649,11 @@ function buildSnapshotHeader(
   const errorNote = error ? `; error=${truncateSingleLine(error, 80)}` : "";
   const windowNote = snapshotWindowNote(options);
   const orderNote = snapshotOrderNote(provider, response, options);
+  const query = provider === "wayback" ? response._meta?.queryParams : undefined;
+  const collapseNote = query ? `; collapse=${sanitizeLine(query.collapse ?? "none")}` : "";
   // The target is caller-supplied and lands one line above the records, so a
   // newline in it forges a snapshot row exactly like a provider field would.
-  return `[provider=${provider}] ${response.pages.length} snapshot(s) for "${sanitizeField(target)}"${orderNote}${windowNote}${unsupportedNote}${failedNote}${errorNote}`;
+  return `[provider=${provider}] ${response.pages.length} snapshot(s) for "${sanitizeField(target)}"${orderNote}${windowNote}${collapseNote}${unsupportedNote}${failedNote}${errorNote}`;
 }
 
 function sanitizeResponse<TResponse extends { _meta?: ArchiveResponse["_meta"] }>(
