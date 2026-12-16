@@ -25,6 +25,50 @@ function capture(
 }
 
 describe("archived content diff", () => {
+  const anchors = { startAnchor: "<article>", endAnchor: "</article>" };
+
+  it("counts edits inside the article, not the template", () => {
+    const before = capture("2020-01-01", "<article><p>one</p></article>2020");
+    const after = capture("2021-01-01", "Menu<article><b>one</b></article>2021");
+    expect(diffArchivedContent(before, after).identical).toBe(false);
+    expect(diffArchivedContent(before, after, anchors)).toMatchObject({
+      identical: true,
+      anchors,
+      patch: "",
+    });
+    const raw = diffArchivedContent(before, after, { ...anchors, format: "raw" });
+    expect(raw.patch).toContain("+<b>one</b>");
+    expect(raw.patch).not.toContain("Menu");
+    const changed = capture("2022-01-01", "<article>two</article>2022");
+    expect(diffArchivedContent(before, changed, anchors).patch).toContain("+two");
+  });
+
+  it.each([
+    ["no markers", /exactly once/],
+    ["<article>a</article><article>b</article>", /exactly once/],
+    ["</article>reversed<article>", /must follow/],
+  ] as const)("refuses an uncertain selection: %s", (source, reason) => {
+    const before = capture("2020-01-01", "<article>one</article>");
+    expect(() => diffArchivedContent(before, capture("2021-01-01", source), anchors)).toThrow(
+      reason,
+    );
+  });
+
+  it("refuses anchors on truncated captures", () => {
+    const before = capture("2020-01-01", "<article>one</article>", { truncated: true });
+    const after = capture("2021-01-01", "<article>one</article>");
+    expect(() => diffArchivedContent(before, after, anchors)).toThrow(/complete captures/);
+  });
+
+  it("requires two distinct anchors", () => {
+    const before = capture("2020-01-01", "a");
+    const after = capture("2021-01-01", "a");
+    expect(() => diffArchivedContent(before, after, { startAnchor: "a" })).toThrow(/both/);
+    expect(() => diffArchivedContent(before, after, { startAnchor: "a", endAnchor: "a" })).toThrow(
+      /differ/,
+    );
+  });
+
   it("compares visible lines while preserving capture provenance", () => {
     const before = capture(
       "2020-01-01T00:00:00Z",

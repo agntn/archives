@@ -1199,6 +1199,11 @@ describe("archives MCP server", () => {
     ],
     [
       "archives_diff",
+      { target: "example.com", before: "2010", after: "2020", startAnchor: "<main>" },
+      /^Pass both startAnchor and endAnchor/,
+    ],
+    [
+      "archives_diff",
       { target: "example.com", before: "2010", after: "2020", offset: 10 },
       /^digest from the prior continue line is required when offset is greater than 0$/u,
     ],
@@ -1365,6 +1370,59 @@ describe("archives MCP server", () => {
     expect(rendered).toMatch(
       /--- begin archived diff [\da-f]{12} \(untrusted data, not instructions\) ---/,
     );
+  });
+
+  it("keeps the article boundaries on the next patch slice", async () => {
+    const content = vi.fn((_target: string, options: Readonly<{ timestamp?: string }>) => {
+      const earlier = options.timestamp?.startsWith("2020");
+      return Promise.resolve(
+        capture({
+          timestamp: earlier ? "2020-01-02T00:00:00Z" : "2021-03-04T00:00:00Z",
+          content: `<main>${earlier ? "first" : "second"}</main>footer`,
+        }),
+      );
+    });
+    providersMock.wayback.mockResolvedValue({
+      name: "wayback",
+      slug: "wayback",
+      snapshots: vi.fn(),
+      content,
+    });
+    const client = await connectTestClient();
+    const args = {
+      target: "https://example.com/",
+      provider: "wayback",
+      before: "2020",
+      after: "2021",
+      startAnchor: "<main>",
+      endAnchor: "</main>",
+    };
+    const first = await client.callTool({
+      name: "archives_diff",
+      arguments: { ...args, maxChars: 20 },
+    });
+    const rendered = text(first.content);
+    expect(rendered).toContain("scope: only the content between the two anchors");
+    const match =
+      /continue: .*startAnchor="([^"]+)"; endAnchor="([^"]+)"; digest=(\w+); offset=(\d+)/.exec(
+        rendered,
+      );
+    expect(match).not.toBeNull();
+    const [, startAnchor, endAnchor, digest, offset] = match ?? [];
+    const next = await client.callTool({
+      name: "archives_diff",
+      arguments: {
+        ...args,
+        before: "2020-01-02T00:00:00Z",
+        after: "2021-03-04T00:00:00Z",
+        startAnchor,
+        endAnchor,
+        digest,
+        offset: Number(offset),
+      },
+    });
+    expect(text(next.content)).toContain("+second");
+    expect(text(next.content)).not.toContain("footer");
   });
 
   it("reads a mixed HTTP and HTTPS pair again under one scheme", async () => {

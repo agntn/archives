@@ -22,6 +22,7 @@ type ArchivedContentView = Readonly<Omit<ArchivedContent, "_meta">> & {
 };
 
 interface ResolvedDiffOptions {
+  anchors: ArchivedContentDiff["anchors"];
   format: ArchiveDiffFormat;
   context: number;
   timeout: number;
@@ -48,13 +49,14 @@ export function diffArchivedContent(
   options: Readonly<ArchiveDiffOptions> = {},
 ): ArchivedContentDiff {
   const resolved = resolveDiffOptions(options);
+  const { anchors } = resolved;
   assertComparable(before, after);
 
   const patch = structuredPatch(
     "before",
     "after",
-    renderCapture(before, resolved.format),
-    renderCapture(after, resolved.format),
+    renderCapture(before, resolved),
+    renderCapture(after, resolved),
     before.timestamp,
     after.timestamp,
     {
@@ -85,6 +87,7 @@ export function diffArchivedContent(
     additions: counts.additions,
     deletions: counts.deletions,
     identical,
+    ...(anchors && { anchors }),
     partial: before.truncated || after.truncated,
     format: resolved.format,
     context: resolved.context,
@@ -98,6 +101,7 @@ function resolveDiffOptions(options: Readonly<ArchiveDiffOptions>): ResolvedDiff
   }
   return {
     format,
+    anchors: resolveDiffAnchors(options),
     context: boundedInteger("context", options.context ?? DEFAULT_CONTEXT),
     timeout: boundedInteger("timeout", options.timeout ?? DEFAULT_TIMEOUT),
     maxEditLength: boundedInteger(
@@ -225,8 +229,53 @@ function captureArchive(capture: ArchivedContentView): string | undefined {
   return typeof archive === "string" && archive ? archive : undefined;
 }
 
-function renderCapture(capture: ArchivedContentView, format: ArchiveDiffFormat): string {
-  return format === "text" && isMarkup(capture) ? htmlToText(capture.content) : capture.content;
+/**
+ * A lone marker would let the header or footer back in.
+ * @param options - Literal source markers.
+ * @returns {ArchivedContentDiff["anchors"]} Both markers or neither.
+ */
+export function resolveDiffAnchors(
+  options: Readonly<Pick<ArchiveDiffOptions, "startAnchor" | "endAnchor">>,
+): ArchivedContentDiff["anchors"] {
+  const { startAnchor, endAnchor } = options;
+  if (startAnchor === undefined && endAnchor === undefined) return undefined;
+  if (
+    typeof startAnchor !== "string" ||
+    !startAnchor ||
+    typeof endAnchor !== "string" ||
+    !endAnchor
+  ) {
+    throw new TypeError("Pass both startAnchor and endAnchor as nonempty strings");
+  }
+  if (startAnchor === endAnchor) throw new TypeError("startAnchor and endAnchor must differ");
+  return { startAnchor, endAnchor };
+}
+
+function anchorPosition(capture: ArchivedContentView, anchor: string): number {
+  const position = capture.content.indexOf(anchor);
+  if (position < 0 || capture.content.includes(anchor, position + 1)) {
+    throw new Error(
+      `Each diff anchor must occur exactly once in the capture at ${capture.timestamp}`,
+    );
+  }
+  return position;
+}
+
+function renderCapture(
+  capture: ArchivedContentView,
+  { format, anchors }: Readonly<ResolvedDiffOptions>,
+): string {
+  let content = capture.content;
+  if (anchors) {
+    if (capture.truncated) throw new Error("Diff anchors require two complete captures");
+    const start = anchorPosition(capture, anchors.startAnchor) + anchors.startAnchor.length;
+    const end = anchorPosition(capture, anchors.endAnchor);
+    if (end < start) {
+      throw new Error(`endAnchor must follow startAnchor in the capture at ${capture.timestamp}`);
+    }
+    content = content.slice(start, end);
+  }
+  return format === "text" && isMarkup(capture) ? htmlToText(content) : content;
 }
 
 function isMarkup(capture: ArchivedContentView): boolean {

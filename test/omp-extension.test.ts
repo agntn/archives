@@ -389,6 +389,27 @@ describe("archives OMP extension", () => {
     expect(rendered).not.toMatch(/[\u0000-\u0008\u000B-\u001F\u007F-\u009F]/u);
   });
 
+  it("shows both boundaries of a scoped diff before the captures arrive", async () => {
+    const tool = requireTool((await registerExtension()).tools, "archives_diff");
+    const renderCall = tool.renderCall;
+    if (!renderCall) throw new Error("archives_diff has no call renderer");
+
+    const component = renderCall(
+      {
+        target: "example.com",
+        before: "2020",
+        after: "2022",
+        startAnchor: "<main>",
+        endAnchor: "</main>",
+      },
+      { expanded: false, isPartial: false },
+      plainTheme,
+    );
+    const rendered = component.render(200).join("\n");
+    expect(rendered).toContain("startAnchor=<main>");
+    expect(rendered).toContain("endAnchor=</main>");
+  });
+
   /** A windowed call must not preview like a full-archive scan. */
   it("shows the requested window in the call preview", async () => {
     const tool = requireTool((await registerExtension()).tools, "archives_snapshots");

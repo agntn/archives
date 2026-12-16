@@ -13,7 +13,7 @@ import { sha256 } from "@agntn/hashes";
 import { sanitizeLine, ToolInputError } from "@agntn/tools";
 import { createArchive } from "./archive.ts";
 import { getConfig } from "./config.ts";
-import { compareOriginalUrls, diffArchivedContent } from "./diff.ts";
+import { compareOriginalUrls, diffArchivedContent, resolveDiffAnchors } from "./diff.ts";
 import { providers } from "./providers/index.ts";
 import type { CaptureFile } from "./utils/_capture-file.ts";
 import type {
@@ -265,6 +265,8 @@ export interface ContentDetails {
 
 /** Arguments of the capture diff tool, shared by every surface's schema. */
 export interface DiffParams {
+  startAnchor?: string;
+  endAnchor?: string;
   target: string;
   before: string;
   after: string;
@@ -289,6 +291,8 @@ export interface DiffAttempt {
 
 /** Arguments pinned to the exact pair behind the following diff slice. */
 export interface DiffContinuation {
+  startAnchor?: string;
+  endAnchor?: string;
   target: string;
   provider: string;
   before: string;
@@ -707,6 +711,7 @@ interface DiffPair {
 }
 
 interface ResolvedDiffRequest {
+  anchors: ArchivedContentDiff["anchors"];
   target: string;
   provider: ProviderName;
   format: ArchiveDiffFormat;
@@ -750,6 +755,21 @@ function resolveDiffPosition(params: Readonly<DiffParams>): {
   return { offset, digest };
 }
 
+function toolDiffAnchors(params: Readonly<DiffParams>): ArchivedContentDiff["anchors"] {
+  const { startAnchor, endAnchor } = params;
+  if (
+    (startAnchor === "" || startAnchor === undefined) &&
+    (endAnchor === "" || endAnchor === undefined)
+  ) {
+    return undefined;
+  }
+  try {
+    return resolveDiffAnchors(params);
+  } catch (error) {
+    throw new ToolInputError([errorMessage(error)]);
+  }
+}
+
 async function resolveDiffRequest(
   params: Readonly<DiffParams>,
   signal: Readonly<AbortSignal> | undefined,
@@ -769,6 +789,7 @@ async function resolveDiffRequest(
     provider: normalizeProvider(params.provider),
     format: normalizeFormat(params.format),
     context: params.context ?? DEFAULT_DIFF_CONTEXT,
+    anchors: toolDiffAnchors(params),
     maxChars: params.maxChars ?? DEFAULT_MAX_CHARS,
     offset,
     before,
@@ -897,6 +918,7 @@ function compareDiffPair(
   pair: Readonly<DiffPair>,
 ): DiffWinner {
   const diff = diffArchivedContent(pair.before, pair.after, {
+    ...request.anchors,
     format: request.format,
     context: request.context,
   });
@@ -1161,6 +1183,8 @@ const NUMERIC_BOUNDS = {
 } as const satisfies Record<string, { minimum: number; maximum: number }>;
 
 const TEXT_BOUNDS = {
+  startAnchor: MAX_PARAMETER_LENGTH,
+  endAnchor: MAX_PARAMETER_LENGTH,
   collection: MAX_PARAMETER_LENGTH,
   user: MAX_PARAMETER_LENGTH,
   collapse: MAX_PARAMETER_LENGTH,
@@ -2085,6 +2109,7 @@ function createDiffContinuation(
     provider: winner.provider,
     before: winner.diff.before.timestamp,
     after: winner.diff.after.timestamp,
+    ...request.anchors,
     format,
     context,
     ...(winner.collection ? { collection: winner.collection } : {}),
@@ -2097,7 +2122,14 @@ function formatDiffContinuation(continuation: Readonly<DiffContinuation>): strin
   const collection = continuation.collection
     ? `; collection=${JSON.stringify(sanitizeField(continuation.collection))}`
     : "";
-  return `continue: target=${JSON.stringify(sanitizeField(continuation.target))}; provider=${sanitizeField(continuation.provider)}; before=${JSON.stringify(sanitizeField(continuation.before))}; after=${JSON.stringify(sanitizeField(continuation.after))}; format=${continuation.format}; context=${continuation.context}${collection}; digest=${continuation.digest}; offset=${continuation.offset}`;
+  const anchors = continuation.startAnchor
+    ? `; startAnchor=${JSON.stringify(continuation.startAnchor)}; endAnchor=${JSON.stringify(continuation.endAnchor)}`
+    : "";
+  const quoted = anchors.replaceAll(
+    /[\u007F-\u009F\u2028\u2029]/gu,
+    (char) => `\\u${Number(char.codePointAt(0)).toString(16).padStart(4, "0")}`,
+  );
+  return `continue: target=${JSON.stringify(sanitizeField(continuation.target))}; provider=${sanitizeField(continuation.provider)}; before=${JSON.stringify(sanitizeField(continuation.before))}; after=${JSON.stringify(sanitizeField(continuation.after))}; format=${continuation.format}; context=${continuation.context}${collection}${quoted}; digest=${continuation.digest}; offset=${continuation.offset}`;
 }
 
 function formatDiffAttempts(attempts: readonly Readonly<DiffAttempt>[]): string[] {
@@ -2151,6 +2183,7 @@ function renderDiffResult(
         ]),
     ...formatDiffCapture("before", diff.before),
     ...formatDiffCapture("after", diff.after),
+    ...(diff.anchors ? ["scope: only the content between the two anchors"] : []),
     `digest: sha256:${digest}`,
     `changes: +${diff.additions} -${diff.deletions}; identical=${diff.identical}; format=${diff.format}; context=${diff.context}; slice: ${rendered.offset}..${rendered.endOffset}; hasMore=${rendered.hasMore}${clipNote}`,
     ...(diff.partial

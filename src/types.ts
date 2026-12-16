@@ -214,6 +214,10 @@ export type ArchiveDiffFormat = "text" | "raw";
 export interface ArchiveDiffOptions {
   /** Compare visible text by default, or decoded markup/source verbatim. */
   format?: ArchiveDiffFormat;
+  /** Pair with endAnchor. Each must occur once per complete source. */
+  startAnchor?: string;
+  /** Stop before this unique marker. Requires a distinct startAnchor. */
+  endAnchor?: string;
   /** Unchanged lines kept around each hunk. Defaults to 3. */
   context?: number;
   /** Elapsed time budget for the line diff algorithm. Defaults to 1000 ms. */
@@ -245,6 +249,8 @@ export interface ArchivedContentDiff {
   additions: number;
   deletions: number;
   identical: boolean;
+  /** When set, the verdict covers only what's between these markers. */
+  anchors?: Readonly<{ startAnchor: string; endAnchor: string }>;
   /** True when either archived body was truncated before comparison. */
   partial: boolean;
   format: ArchiveDiffFormat;
