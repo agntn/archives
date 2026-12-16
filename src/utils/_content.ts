@@ -1005,14 +1005,15 @@ export function withHeaderSlack(maxBytes: number): number {
 }
 
 /**
- * Reduces a content type to its media type, dropping `; charset=…`.
+ * `name=page.html` doesn't turn plain text into HTML.
  *
- * @param contentType - Content Type.
- * @returns {string | undefined} The operation result.
+ * @param contentType - Content type as reported by the archive.
+ * @returns {string | undefined} Lowercase media type without parameters, if present.
  */
 export function baseMime(contentType: string | undefined): string | undefined {
   if (!contentType) return undefined;
-  const mime = contentType.split(";")[0]?.trim().toLowerCase();
+  const end = contentType.indexOf(";");
+  const mime = (end < 0 ? contentType : contentType.slice(0, end)).trim().toLowerCase();
   return mime || undefined;
 }
 
@@ -1026,19 +1027,33 @@ const TEXTUAL_APPLICATION_MIMES = new Set([
 ]);
 
 /**
- * True for the media types whose bodies are text a caller can read.
+ * No content type? Give the decoded body the benefit of the doubt.
  *
- * @param mime - Mime.
- * @returns {boolean} Whether the condition is met.
+ * @param contentType - Content type as reported by the archive.
+ * @returns {boolean} Whether to read the body as text.
  */
-export function isTextualMime(mime: string | undefined): boolean {
-  if (!mime) return true; // Unknown type: the decoded body is the only evidence either way.
+export function isTextualMime(contentType: string | undefined): boolean {
+  if (!contentType) return true;
+  const mime = baseMime(contentType);
+  if (!mime) return false;
   return (
     mime.startsWith("text/") ||
     mime.endsWith("+xml") ||
     mime.endsWith("+json") ||
     TEXTUAL_APPLICATION_MIMES.has(mime)
   );
+}
+
+/**
+ * Only guess from the page when the content type is missing.
+ *
+ * @param capture - Capture before any slicing.
+ * @returns {boolean} Whether text mode should strip markup.
+ */
+export function isMarkup(capture: Readonly<Pick<ArchivedContent, "mime" | "content">>): boolean {
+  const mime = baseMime(capture.mime);
+  if (mime) return mime.includes("html") || mime.includes("xml");
+  return /^\s*<(?:!doctype|html|\?xml)/i.test(capture.content.slice(0, 200));
 }
 
 interface HtmlChunk {

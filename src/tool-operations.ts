@@ -33,6 +33,7 @@ import {
   assertWindowOrder,
   isCaptureOrder,
   htmlToText,
+  isMarkup,
   isTextualMime,
   processInParallel,
   resolveRequestedTimestamp,
@@ -1830,14 +1831,6 @@ function renderCapture(
   const formatted =
     format === "text" && isMarkup(capture) ? htmlToText(capture.content) : capture.content;
   return sliceText(formatted, slice);
-}
-
-/* True when the capture is markup a reader would want stripped. */
-function isMarkup(capture: ArchivedContent): boolean {
-  const mime = capture.mime;
-  if (mime) return mime.includes("html") || mime.includes("xml");
-  // Captures from before content types were reliable arrive without one.
-  return /^\s*<(?:!doctype|html|\?xml)/i.test(capture.content.slice(0, 200));
 }
 
 function sliceText(text: string, slice: TextSlice): RenderedBody {

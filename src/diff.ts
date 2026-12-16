@@ -6,7 +6,7 @@ import type {
   ArchivedContentDiff,
   ArchivedContentSummary,
 } from "./types.ts";
-import { htmlToText, isTextualMime } from "./utils/index.ts";
+import { htmlToText, isMarkup, isTextualMime } from "./utils/index.ts";
 
 const DEFAULT_CONTEXT = 3;
 const DEFAULT_TIMEOUT = 1000;
@@ -276,11 +276,6 @@ function renderCapture(
     content = content.slice(start, end);
   }
   return format === "text" && isMarkup(capture) ? htmlToText(content) : content;
-}
-
-function isMarkup(capture: ArchivedContentView): boolean {
-  if (capture.mime) return capture.mime.includes("html") || capture.mime.includes("xml");
-  return /^\s*<(?:!doctype|html|\?xml)/i.test(capture.content.slice(0, 200));
 }
 
 function summarizeCapture(capture: ArchivedContentView): ArchivedContentSummary {
