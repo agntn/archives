@@ -1298,6 +1298,21 @@ describe("archives MCP server", () => {
     expect(content).toHaveBeenCalledTimes(1);
   });
 
+  it.each([
+    ["Text/HTML; charset=UTF-8", "hello"],
+    ["text/plain; name=page.html", "<b>hello</b>"],
+  ])("reads %s by its media type over MCP", async (mime, expected) => {
+    stubContentProvider(providersMock.wayback, capture({ mime, content: "<b>hello</b>" }));
+    const client = await connectTestClient();
+
+    const response = await client.callTool({
+      name: "archives_content",
+      arguments: { target: "https://example.com/", provider: "wayback" },
+    });
+
+    expect(text(response.content)).toContain(`\n${expected}\n`);
+  });
+
   it("keeps markup when the caller asks for raw decoded text", async () => {
     stubContentProvider(providersMock.wayback, capture({ content: "<p>markup</p>" }));
     const client = await connectTestClient();
