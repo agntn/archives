@@ -1,6 +1,6 @@
 /** Capture files for archives_content. Node only, so the executor imports it lazily. */
 
-import { lstat, mkdir, realpath, writeFile } from "node:fs/promises";
+import { lstat, mkdir, realpath, stat, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import process from "node:process";
 import { ToolInputError } from "@agntn/tools";
@@ -14,13 +14,13 @@ export interface CaptureFile {
 }
 
 /**
- * Checks where a capture would be written, before anything is read.
- *
- * @param path - Path as the caller gave it, relative to the capture directory
- * @returns {Promise<CaptureFile>} The directory and the absolute path inside it, not taken yet
+ * @param path - New file inside the project
+ * @param project - Existing directory for this call only
+ * @returns {Promise<CaptureFile>} Checked directory and destination
  */
-export async function resolveCapturePath(path: string): Promise<CaptureFile> {
-  const root = await captureRoot();
+export async function resolveCapturePath(path: string, project?: string): Promise<CaptureFile> {
+  const host = await captureRoot();
+  const root = project === undefined ? host : await projectRoot(host, project);
   const target = resolve(root, path);
   if (!isInside(root, target)) {
     throw new ToolInputError([
@@ -73,6 +73,31 @@ async function captureRoot(): Promise<string> {
   }
 }
 
+async function projectRoot(host: string, project: string): Promise<string> {
+  if (!project.trim() || project.includes("\0")) {
+    throw new ToolInputError(["captureRoot must be a nonempty directory name without NUL bytes"]);
+  }
+  const directory = resolve(host, project);
+  if (!withinRoot(host, directory)) {
+    throw new ToolInputError([`captureRoot must stay inside ${quote(host)}`]);
+  }
+  try {
+    const real = await realpath(directory);
+    if (!withinRoot(host, real)) {
+      throw new ToolInputError([`captureRoot leads outside ${quote(host)} through a link`]);
+    }
+    if ((await stat(real)).isDirectory()) return real;
+  } catch (error) {
+    const code = errorCode(error);
+    if (code !== "ENOENT" && code !== "ENOTDIR") throw error;
+  }
+  throw new ToolInputError([`captureRoot ${quote(project)} must name an existing directory`]);
+}
+
+function withinRoot(root: string, directory: string): boolean {
+  return directory === root || isInside(root, directory);
+}
+
 function isInside(root: string, path: string): boolean {
   const rest = relative(root, path);
   return rest !== "" && rest !== ".." && !rest.startsWith(`..${sep}`) && !isAbsolute(rest);
@@ -86,7 +111,7 @@ function isInside(root: string, path: string): boolean {
  */
 async function assertNoLinkOut(root: string, directory: string): Promise<void> {
   const real = await deepestExisting(directory);
-  if (real !== root && !isInside(root, real)) {
+  if (!withinRoot(root, real)) {
     throw new ToolInputError([
       `path leads out of the capture directory ${quote(root)} through a link`,
     ]);

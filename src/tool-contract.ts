@@ -83,7 +83,7 @@ export const MAX_CONTENT_FETCH_BYTES = 2_000_000;
 export const CAPTURE_DIR_ENV = "ARCHIVES_CAPTURE_DIR";
 export const MAX_PATH_LENGTH = 1024;
 
-export const CONTENT_PATH_HINT = `File to write the capture's bytes to, with transfer and content encodings undone, so the sha256 line is the file's hash. Relative to ${CAPTURE_DIR_ENV}, or to the working directory when it is unset. The path must stay inside that directory and must not exist yet. A body longer than ${MAX_CONTENT_FETCH_BYTES} bytes is not written.`;
+export const CONTENT_PATH_HINT = `New file for the capture's decoded bytes. Its hash is the sha256 line. Keep it inside captureRoot, which defaults to ${CAPTURE_DIR_ENV} or the working directory when unset. A body longer than ${MAX_CONTENT_FETCH_BYTES} bytes is not written.`;
 /** Largest UTF-16 position accepted within the fixed fetched prefix. */
 export const MAX_CONTENT_OFFSET = MAX_CONTENT_FETCH_BYTES;
 /** Largest position in a derived patch, which can contain both complete bodies. */
