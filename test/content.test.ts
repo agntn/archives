@@ -2027,7 +2027,7 @@ describe("capture bytes", () => {
     await expect(readPng("a.png", "out")).rejects.toThrow("through a link");
     await expect(readPng("a.png", "missing")).rejects.toThrow("existing directory");
     await expect(readPng("a.png", "file")).rejects.toThrow("existing directory");
-    await expect(readPng("../a.png", project)).rejects.toThrow("leaves the capture directory");
+    await expect(readPng("../a.png", project)).rejects.toThrow("Choose a file inside captureRoot");
     await expect(readPng("back/a.png", project)).rejects.toThrow("through a link");
     expect(fetchMock).not.toHaveBeenCalled();
     expect(rawMock).not.toHaveBeenCalled();
@@ -2052,7 +2052,7 @@ describe("capture bytes", () => {
   ])("refuses %s before asking any archive", async (_label, path) => {
     servePng();
 
-    await expect(readPng(path)).rejects.toThrow("leaves the capture directory");
+    await expect(readPng(path)).rejects.toThrow("Set ARCHIVES_CAPTURE_DIR to write elsewhere");
     expect(fetchMock).not.toHaveBeenCalled();
     expect(rawMock).not.toHaveBeenCalled();
   });

@@ -22,8 +22,12 @@ export async function resolveCapturePath(path: string, project?: string): Promis
   const root = await captureRoot(project);
   const target = resolve(root, path);
   if (!isInside(root, target)) {
+    const hint =
+      project === undefined
+        ? `Set ${CAPTURE_DIR_ENV} to write elsewhere`
+        : "Choose a file inside captureRoot";
     throw new ToolInputError([
-      `path ${quote(path)} leaves the capture directory ${quote(root)}. Set ${CAPTURE_DIR_ENV} to write elsewhere`,
+      `path ${quote(path)} leaves the capture directory ${quote(root)}. ${hint}`,
     ]);
   }
   await assertNoLinkOut(root, dirname(target));
