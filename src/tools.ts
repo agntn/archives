@@ -315,6 +315,19 @@ export const diffTool = defineTool({
       }),
       provider: contentProvider,
       format,
+      startAnchor: Type.Optional(
+        Type.String({
+          description:
+            "Compare only what's between two unique strings in the decoded source. Start after this one.",
+          maxLength: MAX_PARAMETER_LENGTH,
+        }),
+      ),
+      endAnchor: Type.Optional(
+        Type.String({
+          description: "Stop before this literal string. Set both anchors or neither.",
+          maxLength: MAX_PARAMETER_LENGTH,
+        }),
+      ),
       context: Type.Optional(
         Type.Integer({
           description: `Unchanged lines around each diff hunk. Defaults to ${DEFAULT_DIFF_CONTEXT}; accepted range: 0-${MAX_DIFF_CONTEXT}.`,
