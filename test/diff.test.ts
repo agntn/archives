@@ -54,10 +54,15 @@ describe("archived content diff", () => {
     );
   });
 
-  it("doesn't infer uniqueness from a prefix", () => {
+  it("refuses anchors on truncated captures", () => {
     const before = capture("2020-01-01", "<article>one</article>", { truncated: true });
     const after = capture("2021-01-01", "<article>one</article>");
     expect(() => diffArchivedContent(before, after, anchors)).toThrow(/complete captures/);
+  });
+
+  it("requires two distinct anchors", () => {
+    const before = capture("2020-01-01", "a");
+    const after = capture("2021-01-01", "a");
     expect(() => diffArchivedContent(before, after, { startAnchor: "a" })).toThrow(/both/);
     expect(() => diffArchivedContent(before, after, { startAnchor: "a", endAnchor: "a" })).toThrow(
       /differ/,

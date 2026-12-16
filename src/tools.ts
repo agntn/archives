@@ -418,7 +418,7 @@ const SUMMARY_FIELDS: Readonly<Record<string, readonly string[]>> = {
   archives_snapshots: ["provider", "limit", "from", "to", "collection", "timeout", "cursor"],
   archives_snapshots_many: ["provider", "limit", "from", "to", "collection", "timeout"],
   archives_content: ["timestamp", "provider", "format", "maxChars", "offset", "path", "headers"],
-  archives_diff: ["provider", "format", "context", "offset"],
+  archives_diff: ["provider", "format", "startAnchor", "endAnchor", "context", "offset"],
 };
 
 /**

@@ -214,9 +214,9 @@ export type ArchiveDiffFormat = "text" | "raw";
 export interface ArchiveDiffOptions {
   /** Compare visible text by default, or decoded markup/source verbatim. */
   format?: ArchiveDiffFormat;
-  /** Start after this literal string in each decoded source. */
+  /** Pair with endAnchor. Each must occur once per complete source. */
   startAnchor?: string;
-  /** Stop before this literal string in each decoded source. */
+  /** Stop before this unique marker. Requires a distinct startAnchor. */
   endAnchor?: string;
   /** Unchanged lines kept around each hunk. Defaults to 3. */
   context?: number;
