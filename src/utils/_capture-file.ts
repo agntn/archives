@@ -19,8 +19,7 @@ export interface CaptureFile {
  * @returns {Promise<CaptureFile>} Checked directory and destination
  */
 export async function resolveCapturePath(path: string, project?: string): Promise<CaptureFile> {
-  const host = await captureRoot();
-  const root = project === undefined ? host : await projectRoot(host, project);
+  const root = await captureRoot(project);
   const target = resolve(root, path);
   if (!isInside(root, target)) {
     throw new ToolInputError([
@@ -57,30 +56,22 @@ export async function writeCaptureFile(
   }
 }
 
-/**
- * Directory captures go to: `ARCHIVES_CAPTURE_DIR`, else the working directory.
- *
- * @returns {Promise<string>} The directory with every symbolic link resolved
- */
-async function captureRoot(): Promise<string> {
+async function captureRoot(project?: string): Promise<string> {
   const configured = process.env[CAPTURE_DIR_ENV]?.trim();
   const root = configured ? resolve(configured) : process.cwd();
-  try {
-    return await realpath(root);
-  } catch (error) {
+  const host = await realpath(root).catch((error: unknown) => {
     if (errorCode(error) !== "ENOENT") throw error;
     throw new Error(`${CAPTURE_DIR_ENV} names ${quote(root)}, which does not exist`);
+  });
+  if (project === undefined) return host;
+  const directory = resolve(root, project);
+  if (!withinRoot(root, directory) && !withinRoot(host, directory)) {
+    throw new ToolInputError([`captureRoot must stay inside ${quote(root)}`]);
   }
+  return projectRoot(host, directory);
 }
 
-async function projectRoot(host: string, project: string): Promise<string> {
-  if (!project.trim() || project.includes("\0")) {
-    throw new ToolInputError(["captureRoot must be a nonempty directory name without NUL bytes"]);
-  }
-  const directory = resolve(host, project);
-  if (!withinRoot(host, directory)) {
-    throw new ToolInputError([`captureRoot must stay inside ${quote(host)}`]);
-  }
+async function projectRoot(host: string, directory: string): Promise<string> {
   try {
     const real = await realpath(directory);
     if (!withinRoot(host, real)) {
@@ -91,7 +82,7 @@ async function projectRoot(host: string, project: string): Promise<string> {
     const code = errorCode(error);
     if (code !== "ENOENT" && code !== "ENOTDIR") throw error;
   }
-  throw new ToolInputError([`captureRoot ${quote(project)} must name an existing directory`]);
+  throw new ToolInputError([`captureRoot ${quote(directory)} must name an existing directory`]);
 }
 
 function withinRoot(root: string, directory: string): boolean {

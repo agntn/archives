@@ -1726,6 +1726,9 @@ async function prepareCaptureFile(
   }
   if (!path.trim()) throw new ToolInputError(["path cannot be empty"]);
   if (path.includes("\0")) throw new ToolInputError(["path cannot contain a NUL byte"]);
+  if (captureRoot !== undefined && (!captureRoot.trim() || captureRoot.includes("\0"))) {
+    throw new ToolInputError(["captureRoot must be a nonempty directory name without NUL bytes"]);
+  }
   const { resolveCapturePath } = await import("./utils/_capture-file.ts");
   return resolveCapturePath(path, captureRoot);
 }

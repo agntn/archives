@@ -267,7 +267,7 @@ export const contentTool = defineTool({
       captureRoot: Type.Optional(
         Type.String({
           description:
-            "Existing project directory for this path only. Absolute or relative to the host's capture directory, never outside it.",
+            "Requires path. Pick an existing project directory for this write, absolute or relative to the host's capture directory, never outside it.",
           minLength: 1,
           maxLength: MAX_PATH_LENGTH,
         }),

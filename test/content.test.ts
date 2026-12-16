@@ -1999,6 +1999,21 @@ describe("capture bytes", () => {
     }
   });
 
+  it("accepts absolute projects under the configured directory's symlink", async () => {
+    servePng();
+    const host = await mkdtemp(join(root, "host-"));
+    const alias = join(root, "alias");
+    await symlink(host, alias);
+    vi.stubEnv("ARCHIVES_CAPTURE_DIR", alias);
+    const project = await mkdtemp(join(alias, "project-"));
+
+    const result = await readPng("a.png", project);
+
+    expect(result.details.path).toBe(join(await realpath(project), "a.png"));
+    await symlink(root, join(host, "out"));
+    await expect(readPng("b.png", join(alias, "out"))).rejects.toThrow("through a link");
+  });
+
   it("checks both the project and the destination before reading", async () => {
     const project = await mkdtemp(join(root, "project-"));
     await symlink(root, join(project, "back"));
@@ -2006,6 +2021,8 @@ describe("capture bytes", () => {
     await writeFile(join(root, "file"), "not a directory");
 
     await expect(readPng(undefined, project)).rejects.toThrow("captureRoot requires path");
+    await expect(readPng("a.png", " ")).rejects.toThrow("nonempty directory");
+    await expect(readPng("a.png", "site\0")).rejects.toThrow("NUL");
     await expect(readPng("a.png", "..")).rejects.toThrow("captureRoot must stay inside");
     await expect(readPng("a.png", "out")).rejects.toThrow("through a link");
     await expect(readPng("a.png", "missing")).rejects.toThrow("existing directory");
