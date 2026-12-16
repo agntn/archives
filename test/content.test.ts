@@ -1901,9 +1901,14 @@ describe("capture bytes", () => {
     );
   }
 
-  async function readPng(path: string) {
+  async function readPng(path: string | undefined, captureRoot?: string) {
     const { contentArchives } = await import("../src/tool-operations");
-    return contentArchives({ target: "https://example.com/a.png", provider: "wayback", path });
+    return contentArchives({
+      target: "https://example.com/a.png",
+      provider: "wayback",
+      path,
+      captureRoot,
+    });
   }
 
   it("returns the bytes behind the digest only when the read asks for them", async () => {
@@ -1976,6 +1981,58 @@ describe("capture bytes", () => {
     expect(result.details.response.content).not.toHaveProperty("body");
   });
 
+  it("saves the same filename in two projects without moving the next write", async () => {
+    servePng();
+    const first = await mkdtemp(join(root, "first-"));
+    const second = await mkdtemp(join(root, "second-"));
+    const params = { target: "https://example.com/a.png", provider: "wayback", path: "a.png" };
+
+    await Promise.all(
+      [first, second.slice(root.length + 1)].map((captureRoot) =>
+        invokeTool(contentTool, { ...params, captureRoot }),
+      ),
+    );
+    await readPng("a.png");
+
+    for (const directory of [first, second, root]) {
+      expect(new Uint8Array(await readFile(join(directory, "a.png")))).toEqual(png);
+    }
+  });
+
+  it("accepts absolute projects under the configured directory's symlink", async () => {
+    servePng();
+    const host = await mkdtemp(join(root, "host-"));
+    const alias = join(root, "alias");
+    await symlink(host, alias);
+    vi.stubEnv("ARCHIVES_CAPTURE_DIR", alias);
+    const project = await mkdtemp(join(alias, "project-"));
+
+    const result = await readPng("a.png", project);
+
+    expect(result.details.path).toBe(join(await realpath(project), "a.png"));
+    await symlink(root, join(host, "out"));
+    await expect(readPng("b.png", join(alias, "out"))).rejects.toThrow("through a link");
+  });
+
+  it("checks both the project and the destination before reading", async () => {
+    const project = await mkdtemp(join(root, "project-"));
+    await symlink(root, join(project, "back"));
+    await symlink(tmpdir(), join(root, "out"));
+    await writeFile(join(root, "file"), "not a directory");
+
+    await expect(readPng(undefined, project)).rejects.toThrow("captureRoot requires path");
+    await expect(readPng("a.png", " ")).rejects.toThrow("nonempty directory");
+    await expect(readPng("a.png", "site\0")).rejects.toThrow("NUL");
+    await expect(readPng("a.png", "..")).rejects.toThrow("captureRoot must stay inside");
+    await expect(readPng("a.png", "out")).rejects.toThrow("through a link");
+    await expect(readPng("a.png", "missing")).rejects.toThrow("existing directory");
+    await expect(readPng("a.png", "file")).rejects.toThrow("existing directory");
+    await expect(readPng("../a.png", project)).rejects.toThrow("Choose a file inside captureRoot");
+    await expect(readPng("back/a.png", project)).rejects.toThrow("through a link");
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(rawMock).not.toHaveBeenCalled();
+  });
+
   it("points at path when a binary capture is read without one", async () => {
     servePng();
     const { contentArchives } = await import("../src/tool-operations");
@@ -1995,7 +2052,7 @@ describe("capture bytes", () => {
   ])("refuses %s before asking any archive", async (_label, path) => {
     servePng();
 
-    await expect(readPng(path)).rejects.toThrow("leaves the capture directory");
+    await expect(readPng(path)).rejects.toThrow("Set ARCHIVES_CAPTURE_DIR to write elsewhere");
     expect(fetchMock).not.toHaveBeenCalled();
     expect(rawMock).not.toHaveBeenCalled();
   });

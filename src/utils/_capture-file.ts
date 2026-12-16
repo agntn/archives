@@ -1,6 +1,6 @@
 /** Capture files for archives_content. Node only, so the executor imports it lazily. */
 
-import { lstat, mkdir, realpath, writeFile } from "node:fs/promises";
+import { lstat, mkdir, realpath, stat, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import process from "node:process";
 import { ToolInputError } from "@agntn/tools";
@@ -14,17 +14,20 @@ export interface CaptureFile {
 }
 
 /**
- * Checks where a capture would be written, before anything is read.
- *
- * @param path - Path as the caller gave it, relative to the capture directory
- * @returns {Promise<CaptureFile>} The directory and the absolute path inside it, not taken yet
+ * @param path - New file inside the project
+ * @param project - Existing directory for this call only
+ * @returns {Promise<CaptureFile>} Checked directory and destination
  */
-export async function resolveCapturePath(path: string): Promise<CaptureFile> {
-  const root = await captureRoot();
+export async function resolveCapturePath(path: string, project?: string): Promise<CaptureFile> {
+  const root = await captureRoot(project);
   const target = resolve(root, path);
   if (!isInside(root, target)) {
+    const hint =
+      project === undefined
+        ? `Set ${CAPTURE_DIR_ENV} to write elsewhere`
+        : "Choose a file inside captureRoot";
     throw new ToolInputError([
-      `path ${quote(path)} leaves the capture directory ${quote(root)}. Set ${CAPTURE_DIR_ENV} to write elsewhere`,
+      `path ${quote(path)} leaves the capture directory ${quote(root)}. ${hint}`,
     ]);
   }
   await assertNoLinkOut(root, dirname(target));
@@ -57,20 +60,37 @@ export async function writeCaptureFile(
   }
 }
 
-/**
- * Directory captures go to: `ARCHIVES_CAPTURE_DIR`, else the working directory.
- *
- * @returns {Promise<string>} The directory with every symbolic link resolved
- */
-async function captureRoot(): Promise<string> {
+async function captureRoot(project?: string): Promise<string> {
   const configured = process.env[CAPTURE_DIR_ENV]?.trim();
   const root = configured ? resolve(configured) : process.cwd();
-  try {
-    return await realpath(root);
-  } catch (error) {
+  const host = await realpath(root).catch((error: unknown) => {
     if (errorCode(error) !== "ENOENT") throw error;
     throw new Error(`${CAPTURE_DIR_ENV} names ${quote(root)}, which does not exist`);
+  });
+  if (project === undefined) return host;
+  const directory = resolve(root, project);
+  if (!withinRoot(root, directory) && !withinRoot(host, directory)) {
+    throw new ToolInputError([`captureRoot must stay inside ${quote(root)}`]);
   }
+  return projectRoot(host, directory);
+}
+
+async function projectRoot(host: string, directory: string): Promise<string> {
+  try {
+    const real = await realpath(directory);
+    if (!withinRoot(host, real)) {
+      throw new ToolInputError([`captureRoot leads outside ${quote(host)} through a link`]);
+    }
+    if ((await stat(real)).isDirectory()) return real;
+  } catch (error) {
+    const code = errorCode(error);
+    if (code !== "ENOENT" && code !== "ENOTDIR") throw error;
+  }
+  throw new ToolInputError([`captureRoot ${quote(directory)} must name an existing directory`]);
+}
+
+function withinRoot(root: string, directory: string): boolean {
+  return directory === root || isInside(root, directory);
 }
 
 function isInside(root: string, path: string): boolean {
@@ -86,7 +106,7 @@ function isInside(root: string, path: string): boolean {
  */
 async function assertNoLinkOut(root: string, directory: string): Promise<void> {
   const real = await deepestExisting(directory);
-  if (real !== root && !isInside(root, real)) {
+  if (!withinRoot(root, real)) {
     throw new ToolInputError([
       `path leads out of the capture directory ${quote(root)} through a link`,
     ]);

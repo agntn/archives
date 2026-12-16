@@ -264,6 +264,14 @@ export const contentTool = defineTool({
       path: Type.Optional(
         Type.String({ description: CONTENT_PATH_HINT, minLength: 1, maxLength: MAX_PATH_LENGTH }),
       ),
+      captureRoot: Type.Optional(
+        Type.String({
+          description:
+            "Requires path. Pick an existing project directory for this write, absolute or relative to the host's capture directory, never outside it.",
+          minLength: 1,
+          maxLength: MAX_PATH_LENGTH,
+        }),
+      ),
       headers: Type.Optional(Type.Enum(CONTENT_HEADERS, { description: CONTENT_HEADERS_HINT })),
       timeout: contentTimeout,
       retries,
@@ -417,7 +425,16 @@ function preview(value: unknown): string {
 const SUMMARY_FIELDS: Readonly<Record<string, readonly string[]>> = {
   archives_snapshots: ["provider", "limit", "from", "to", "collection", "timeout", "cursor"],
   archives_snapshots_many: ["provider", "limit", "from", "to", "collection", "timeout"],
-  archives_content: ["timestamp", "provider", "format", "maxChars", "offset", "path", "headers"],
+  archives_content: [
+    "timestamp",
+    "provider",
+    "format",
+    "maxChars",
+    "offset",
+    "captureRoot",
+    "path",
+    "headers",
+  ],
   archives_diff: ["provider", "format", "startAnchor", "endAnchor", "context", "offset"],
 };
 

@@ -225,6 +225,8 @@ export interface ContentParams {
   user?: string;
   /** File to write the capture's bytes to, inside the capture directory. */
   path?: string;
+  /** Project directory for this write, never wider than the host's. */
+  captureRoot?: string;
   /** Origin headers to print: `include` beside the body, `only` in its place. */
   headers?: string;
 }
@@ -641,7 +643,7 @@ export async function contentArchives(
   const format = normalizeFormat(params.format);
   const slice = { maxChars: params.maxChars ?? DEFAULT_MAX_CHARS, offset: params.offset ?? 0 };
   const baseOptions = await buildContentOptions(params, format, slice);
-  const file = await prepareCaptureFile(params.path, baseOptions.originHeaders === "only");
+  const file = await prepareCaptureFile(params, baseOptions.originHeaders === "only");
   const requestedOptions = { ...baseOptions, ...captureFileOptions(file), signal };
   const { response, options } = await readContentForPaging(target, provider, requestedOptions);
 
@@ -1195,6 +1197,7 @@ const TEXT_BOUNDS = {
   to: MAX_TIMESTAMP_LENGTH,
   digest: 64,
   path: MAX_PATH_LENGTH,
+  captureRoot: MAX_PATH_LENGTH,
   cursor: MAX_CURSOR_LENGTH,
 } as const satisfies Record<string, number>;
 
@@ -1710,25 +1713,24 @@ interface SavedCapture {
 
 const NO_CAPTURE_FILE: SavedCapture = { lines: [], written: false, failed: false, details: {} };
 
-/**
- * Validates the destination of a capture file before the read.
- *
- * @param path - Path as the caller gave it, if any
- * @param headersOnly - Whether the read leaves the body alone
- * @returns {Promise<CaptureFile | undefined>} The checked directory and file, if any
- */
 async function prepareCaptureFile(
-  path: string | undefined,
+  { path, captureRoot }: Readonly<ContentParams>,
   headersOnly: boolean,
 ): Promise<CaptureFile | undefined> {
-  if (path === undefined) return undefined;
+  if (path === undefined) {
+    if (captureRoot !== undefined) throw new ToolInputError(["captureRoot requires path"]);
+    return undefined;
+  }
   if (headersOnly) {
     throw new ToolInputError(["path writes the body, which headers=only leaves unread"]);
   }
   if (!path.trim()) throw new ToolInputError(["path cannot be empty"]);
   if (path.includes("\0")) throw new ToolInputError(["path cannot contain a NUL byte"]);
+  if (captureRoot !== undefined && (!captureRoot.trim() || captureRoot.includes("\0"))) {
+    throw new ToolInputError(["captureRoot must be a nonempty directory name without NUL bytes"]);
+  }
   const { resolveCapturePath } = await import("./utils/_capture-file.ts");
-  return resolveCapturePath(path);
+  return resolveCapturePath(path, captureRoot);
 }
 
 /**
