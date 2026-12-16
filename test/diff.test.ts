@@ -69,6 +69,23 @@ describe("archived content diff", () => {
     );
   });
 
+  it("recognizes markup without rewriting the reported content type", () => {
+    const mime = "Text/HTML; charset=UTF-8";
+    const before = capture("2020-01-01", "<b>same</b>", { mime });
+    const after = capture("2021-01-01", "<i>same</i>", {
+      mime: "application/xhtml+xml; charset=utf-8",
+    });
+    expect(diffArchivedContent(before, after)).toMatchObject({ identical: true, before: { mime } });
+    expect(diffArchivedContent(before, after, { format: "raw" }).patch).toContain("+<i>same</i>");
+  });
+
+  it("keeps literal tags when only a parameter mentions html", () => {
+    const mime = "text/plain; name=page.html";
+    const before = capture("2020-01-01", "<b>same</b>", { mime });
+    const after = capture("2021-01-01", "<i>same</i>", { mime });
+    expect(diffArchivedContent(before, after).patch).toContain("+<i>same</i>");
+  });
+
   it("compares visible lines while preserving capture provenance", () => {
     const before = capture(
       "2020-01-01T00:00:00Z",
