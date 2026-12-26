@@ -1591,7 +1591,7 @@ function getProviderStatuses(): ProviderStatus[] {
       includedInAll: true,
       requiresApiKey: false,
       configured: true,
-      note: "Common Crawl CDX API; accepts collection.",
+      note: "Reads one crawl, the newest in the window unless collection pins another.",
     },
     {
       name: "webcite",
@@ -1642,6 +1642,23 @@ function snapshotOrderNote(
   return order && response.pages.length > 1 ? `; ${order} first` : "";
 }
 
+function snapshotCrawlNote(response: ArchiveResponse): string {
+  const meta = response._meta;
+  const window = meta?.crawlWindow;
+  if (!window) {
+    return meta?.provider === "commoncrawl" && typeof meta.collection === "string"
+      ? `; crawl=${sanitizeLine(meta.collection)}`
+      : "";
+  }
+  if (window.length === 0) return "; crawl=none in window";
+  const note = `; crawl=${sanitizeLine(window[0])} (1 of ${window.length} in window)`;
+  if (response.pages.length || window.length === 1) return note;
+  return `${note}; skipped=${window
+    .slice(1)
+    .map((id) => sanitizeLine(id))
+    .join(", ")}`;
+}
+
 function snapshotFailureNote(response: ArchiveResponse): string {
   const count = providerErrors(response).length;
   return count > 0 ? `; failed=${count}` : "";
@@ -1674,7 +1691,7 @@ function buildSnapshotHeader(
   const collapseNote = query ? `; collapse=${sanitizeLine(query.collapse ?? "none")}` : "";
   // The target is caller-supplied and lands one line above the records, so a
   // newline in it forges a snapshot row exactly like a provider field would.
-  return `[provider=${provider}] ${response.pages.length} snapshot(s) for "${sanitizeField(target)}"${orderNote}${windowNote}${collapseNote}${unsupportedNote}${failedNote}${errorNote}`;
+  return `[provider=${provider}] ${response.pages.length} snapshot(s) for "${sanitizeField(target)}"${orderNote}${windowNote}${snapshotCrawlNote(response)}${collapseNote}${unsupportedNote}${failedNote}${errorNote}`;
 }
 
 function sanitizeResponse<TResponse extends { _meta?: ArchiveResponse["_meta"] }>(

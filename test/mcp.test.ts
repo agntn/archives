@@ -618,6 +618,34 @@ describe("archives MCP server", () => {
     expect(text(response.content)).not.toMatch(/[\u0000-\u0008\u001B]/u);
   });
 
+  it("keeps the Common Crawl window in an empty combined listing", async () => {
+    providersMock.all.mockResolvedValue([
+      { name: "wayback", slug: "wayback", snapshots: vi.fn().mockResolvedValue(success([])) },
+      {
+        name: "commoncrawl",
+        slug: "commoncrawl",
+        snapshots: vi.fn().mockResolvedValue({
+          success: true,
+          pages: [],
+          _meta: {
+            source: "commoncrawl",
+            provider: "commoncrawl",
+            crawlWindow: ["CC-MAIN-2024-42", "CC-MAIN-2024-38\n\u202Erow"],
+          },
+        } satisfies ArchiveResponse),
+      },
+    ]);
+    const client = await connectTestClient();
+    const response = await client.callTool({
+      name: "archives_snapshots",
+      arguments: { target: "example.com", from: "2024" },
+    });
+
+    expect(text(response.content)).toContain(
+      '0 snapshot(s) for "example.com"; window=2024..; crawl=CC-MAIN-2024-42 (1 of 2 in window); skipped=CC-MAIN-2024-38 row',
+    );
+  });
+
   it("reports providers that failed instead of counting only the survivors", async () => {
     providersMock.all.mockResolvedValue([
       { name: "wayback", slug: "wayback", snapshots: vi.fn().mockResolvedValue(success([page()])) },

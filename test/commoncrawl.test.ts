@@ -5,6 +5,7 @@ import { FetchError, fetchData, fetchResponse } from "../src/utils/_fetch";
 import { createArchive, resetConfig } from "../src";
 import type { CommonCrawlOptions } from "../src/_providers";
 import createCommonCrawl from "../src/providers/commoncrawl";
+import { snapshotArchives, snapshotManyArchives } from "../src/tool-operations";
 
 vi.mock("../src/utils/_fetch", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../src/utils/_fetch")>()),
@@ -288,6 +289,81 @@ describe("Common Crawl", () => {
       },
     ];
 
+    it("names the one crawl checked even when it found a capture", async () => {
+      vi.mocked(fetchData)
+        .mockResolvedValueOnce([...crawls].reverse())
+        .mockResolvedValueOnce(
+          JSON.stringify({
+            url: "https://example.com/",
+            timestamp: "20191210000000",
+            filename: "example.gz",
+          }),
+        );
+
+      const result = await snapshotArchives({
+        target: "example.com",
+        provider: "commoncrawl",
+        from: "2019",
+        to: "2019",
+      });
+
+      expect(result.content[0]?.text).toContain(
+        '1 snapshot(s) for "example.com"; window=2019..2019; crawl=CC-MAIN-2019-51 (1 of 2 in window)',
+      );
+      expect(result.content[0]?.text).not.toContain("skipped=");
+      expect(fetchData).toHaveBeenCalledTimes(2);
+    });
+
+    it("gives each empty target the other collection IDs to try", async () => {
+      vi.mocked(fetchData).mockImplementation(async (path) =>
+        path === "/collinfo.json" ? crawls : "",
+      );
+
+      const result = await snapshotManyArchives({
+        targets: ["example.com", "example.org"],
+        provider: "commoncrawl",
+        to: "2019",
+      });
+
+      for (const target of ["example.com", "example.org"]) {
+        expect(result.content[0]?.text).toContain(
+          `0 snapshot(s) for "${target}"; window=..2019; crawl=CC-MAIN-2019-51 (1 of 3 in window); skipped=CC-MAIN-2019-47, CC-MAIN-2012`,
+        );
+      }
+      expect(
+        vi
+          .mocked(fetchData)
+          .mock.calls.map(([path]) => path)
+          .filter((path) => path !== "/collinfo.json"),
+      ).toEqual(["/CC-MAIN-2019-51-index", "/CC-MAIN-2019-51-index"]);
+    });
+
+    it("distinguishes a gap in the calendar from an index with no matches", async () => {
+      vi.mocked(fetchData).mockResolvedValueOnce(crawls);
+      const result = await snapshotArchives({
+        provider: "commoncrawl",
+        target: "example.com",
+        from: "2015",
+        to: "2016",
+      });
+      expect(result.content[0]?.text).toContain("window=2015..2016; crawl=none in window");
+      expect(fetchData).toHaveBeenCalledTimes(1);
+    });
+
+    it("names a pinned crawl without claiming a count or reading the catalog", async () => {
+      vi.mocked(fetchData).mockResolvedValueOnce("");
+      const result = await snapshotArchives({
+        provider: "commoncrawl",
+        target: "example.com",
+        from: "2019",
+        collection: "CC-MAIN-2019-47",
+      });
+      expect(result.content[0]?.text).toContain(
+        "window=2019..; crawl=CC-MAIN-2019-47\nNo snapshots.",
+      );
+      expect(fetchData).toHaveBeenCalledTimes(1);
+    });
+
     it("lists a window from the newest crawl that ran inside it", async () => {
       vi.mocked(fetchData).mockResolvedValueOnce(crawls).mockResolvedValueOnce("");
 
@@ -298,6 +374,7 @@ describe("Common Crawl", () => {
 
       expect(result.success).toBe(true);
       expect(result._meta?.collection).toBe("CC-MAIN-2019-51");
+      expect(result._meta?.crawlWindow).toEqual(["CC-MAIN-2019-51", "CC-MAIN-2019-47"]);
       expect(fetchData).toHaveBeenNthCalledWith(
         2,
         "/CC-MAIN-2019-51-index",
@@ -314,6 +391,7 @@ describe("Common Crawl", () => {
       });
 
       expect(result._meta?.collection).toBe("CC-MAIN-2019-47");
+      expect(result._meta?.crawlWindow).toEqual(["CC-MAIN-2019-47"]);
     });
 
     it("answers empty without an index query when no crawl ran in the window", async () => {
@@ -340,6 +418,7 @@ describe("Common Crawl", () => {
       });
 
       expect(result._meta?.collection).toBe("CC-MAIN-2023-50");
+      expect(result._meta?.crawlWindow).toBeUndefined();
     });
 
     it.each([

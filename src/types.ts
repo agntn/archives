@@ -264,6 +264,8 @@ export interface ResponseMetadata {
   errorDetails?: unknown;
   errorName?: string;
   queryParams?: Record<string, string>;
+  /** Common Crawl indexes overlapping the window, newest first. Only the first was queried. */
+  crawlWindow?: readonly string[];
   unsupportedProviders?: UnsupportedProviderRecord[];
   [key: string]: unknown;
 }

@@ -77,12 +77,14 @@ const contentProvider = Type.Optional(
 );
 const format = Type.Optional(Type.Enum(CONTENT_FORMATS, { description: CONTENT_FORMAT_HINT }));
 
+const CRAWL_HINT =
+  "Common Crawl checks only the newest crawl in the date window. Pass collection to check a skipped crawl.";
+
 /** Every call reaches a third-party archive, and a repeat can return more captures. */
 export const snapshotsTool = defineTool({
   name: "archives_snapshots",
   title: "Archive Snapshots",
-  description:
-    "Find captures, timestamps, and snapshot URLs without reading archived bodies. Returns each snapshot's timestamp and archived copy, whose address ends with the original URL; an original: line follows when it does not. Omit provider to query Wayback Machine, Arquivo.pt, Webarchiv Österreich, Vefsafn, OSZK Webarchívum, the New Zealand Web Archive, Archive.today, Common Crawl, and WebCite; use provider=memento for the public MemGator service, which queries several archives and is only as complete as the ones it reaches. Providers that cannot answer the query are named in the answer instead of dropped. Most archives list a page's oldest captures first, so pass order=newest with a page URL for its latest ones. For several pages at once, archives_snapshots_many takes a list.",
+  description: `Find captures, timestamps, and snapshot URLs without reading archived bodies. Returns each snapshot's timestamp and archived copy, whose address ends with the original URL; an original: line follows when it does not. Omit provider to query Wayback Machine, Arquivo.pt, Webarchiv Österreich, Vefsafn, OSZK Webarchívum, the New Zealand Web Archive, Archive.today, Common Crawl, and WebCite; use provider=memento for the public MemGator service, which queries several archives and is only as complete as the ones it reaches. ${CRAWL_HINT} Providers that cannot answer the query are named in the answer instead of dropped. Most archives list a page's oldest captures first, so pass order=newest with a page URL for its latest ones. For several pages at once, archives_snapshots_many takes a list.`,
   snippet:
     "Find capture timestamps and snapshot URLs with archives_snapshots; use archives_content to read one body and archives_diff to compare two.",
   guidelines: [
@@ -184,7 +186,7 @@ export const snapshotsTool = defineTool({
 export const snapshotsManyTool = defineTool({
   name: "archives_snapshots_many",
   title: "Archive Snapshots for Several Targets",
-  description: `Find captures for up to ${MAX_SNAPSHOT_TARGETS} domains or URLs in one call, every one with the same provider and options. Answers one block per target in the order given, each with its snapshots or with why no provider answered; the call fails only when no target got an answer. A listing that goes on is continued with archives_snapshots, one target at a time.`,
+  description: `Find captures for up to ${MAX_SNAPSHOT_TARGETS} domains or URLs in one call, every one with the same provider and options. Answers one block per target in the order given, each with its snapshots or with why no provider answered; the call fails only when no target got an answer. ${CRAWL_HINT} A listing that goes on is continued with archives_snapshots, one target at a time.`,
   snippet:
     "Check several pages for captures in one call with archives_snapshots_many; archives_snapshots takes one page and continues its listing.",
   guidelines: [

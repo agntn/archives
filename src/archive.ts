@@ -127,6 +127,13 @@ function unsupportedReason(records: readonly Readonly<UnsupportedProviderRecord>
   return records.map((record) => `${record.provider}: ${record.reason}`).join("; ");
 }
 
+function combinedCrawlWindow(providers: readonly string[], responses: readonly ArchiveResponse[]) {
+  const index = providers.indexOf("commoncrawl");
+  if (index === -1 || index !== providers.lastIndexOf("commoncrawl")) return undefined;
+  const crawlWindow = responses[index]._meta?.crawlWindow;
+  return crawlWindow && { crawlWindow };
+}
+
 function buildCombinedListingResponse(
   responses: readonly ArchiveResponse[],
   state: ListingMergeState,
@@ -145,6 +152,7 @@ function buildCombinedListingResponse(
       source: "multiple",
       provider: providers.join(","),
       providerCount: providers.length,
+      ...combinedCrawlWindow(providers, responses),
       errors: state.failures.length > 0 ? prefixedFailures(state.failures) : undefined,
       unsupportedProviders:
         state.unsupportedProviders.length > 0 ? state.unsupportedProviders : undefined,
