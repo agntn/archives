@@ -1642,17 +1642,21 @@ function snapshotOrderNote(
   return order && response.pages.length > 1 ? `; ${order} first` : "";
 }
 
+function selectedCrawl(response: ArchiveResponse): string {
+  const meta = response._meta;
+  const collection =
+    meta?.provider === "commoncrawl" ? meta.collection : meta?.commonCrawl?.collection;
+  return typeof collection === "string" ? `; crawl=${sanitizeLine(collection)}` : "";
+}
+
 function snapshotCrawlNote(response: ArchiveResponse): string {
   const meta = response._meta;
   const window = meta?.crawlWindow;
-  if (!window) {
-    return meta?.provider === "commoncrawl" && typeof meta.collection === "string"
-      ? `; crawl=${sanitizeLine(meta.collection)}`
-      : "";
-  }
+  if (!window) return selectedCrawl(response);
   if (window.length === 0) return "; crawl=none in window";
   const note = `; crawl=${sanitizeLine(window[0])} (1 of ${window.length} in window)`;
-  if (response.pages.length || window.length === 1) return note;
+  const hits = meta.commonCrawl?.count ?? response.pages.length;
+  if (hits || window.length === 1) return note;
   return `${note}; skipped=${window
     .slice(1)
     .map((id) => sanitizeLine(id))

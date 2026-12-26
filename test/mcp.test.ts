@@ -618,32 +618,73 @@ describe("archives MCP server", () => {
     expect(text(response.content)).not.toMatch(/[\u0000-\u0008\u001B]/u);
   });
 
-  it("keeps the Common Crawl window in an empty combined listing", async () => {
+  function combinedListing(
+    wayback: readonly ArchivedPage[],
+    commoncrawl: readonly ArchivedPage[],
+    crawlWindow?: readonly string[],
+  ) {
     providersMock.all.mockResolvedValue([
-      { name: "wayback", slug: "wayback", snapshots: vi.fn().mockResolvedValue(success([])) },
+      { name: "wayback", slug: "wayback", snapshots: vi.fn().mockResolvedValue(success(wayback)) },
       {
         name: "commoncrawl",
         slug: "commoncrawl",
         snapshots: vi.fn().mockResolvedValue({
-          success: true,
-          pages: [],
+          ...success(commoncrawl, "commoncrawl"),
           _meta: {
             source: "commoncrawl",
             provider: "commoncrawl",
-            crawlWindow: ["CC-MAIN-2024-42", "CC-MAIN-2024-38\n\u202Erow"],
+            collection: crawlWindow?.[0] ?? "CC-MAIN-2024-42",
+            crawlWindow,
           },
         } satisfies ArchiveResponse),
       },
     ]);
+  }
+
+  it.each([0, 1])(
+    "lists skipped crawls on a Common Crawl miss with %i Wayback hits",
+    async (hits) => {
+      combinedListing(hits ? [page()] : [], [], ["CC-MAIN-2024-42", "CC-MAIN-2024-38\n\u202Erow"]);
+      const client = await connectTestClient();
+      const response = await client.callTool({
+        name: "archives_snapshots",
+        arguments: { target: "example.com", from: "2024" },
+      });
+
+      expect(text(response.content)).toContain(
+        `${hits} snapshot(s) for "example.com"; window=2024..; crawl=CC-MAIN-2024-42 (1 of 2 in window); skipped=CC-MAIN-2024-38 row`,
+      );
+    },
+  );
+
+  it("counts a Common Crawl hit even when the merged limit hides it", async () => {
+    const older = page({
+      timestamp: "2023-12-01T00:00:00.000Z",
+      _meta: { provider: "commoncrawl" },
+    });
+    combinedListing([page()], [older], ["CC-MAIN-2023-50", "CC-MAIN-2023-40"]);
     const client = await connectTestClient();
     const response = await client.callTool({
       name: "archives_snapshots",
-      arguments: { target: "example.com", from: "2024" },
+      arguments: { target: "example.com", from: "2023", limit: 1 },
     });
+    const listing = text(response.content);
+    expect(listing).toContain("crawl=CC-MAIN-2023-50 (1 of 2 in window)");
+    expect(listing).toContain("[wayback]");
+    expect(listing).not.toContain("skipped=");
+  });
 
-    expect(text(response.content)).toContain(
-      '0 snapshot(s) for "example.com"; window=2024..; crawl=CC-MAIN-2024-42 (1 of 2 in window); skipped=CC-MAIN-2024-38 row',
-    );
+  it("names the index in combined batch listings without inventing a window", async () => {
+    combinedListing([], []);
+    const client = await connectTestClient();
+    const response = await client.callTool({
+      name: "archives_snapshots_many",
+      arguments: { targets: ["example.com", "example.org"] },
+    });
+    const listing = text(response.content);
+    for (const target of ["example.com", "example.org"]) {
+      expect(listing).toContain(`for "${target}"; crawl=CC-MAIN-2024-42\nNo snapshots.`);
+    }
   });
 
   it("reports providers that failed instead of counting only the survivors", async () => {
