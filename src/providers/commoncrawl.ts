@@ -70,6 +70,7 @@ interface CrawlCapture {
 interface CrawlIndex {
   readonly collectionName: string;
   readonly indexName: string;
+  readonly crawlWindow?: readonly string[];
   /** First and last capture of the crawl as archive digits, when collinfo dates it. */
   readonly from?: string;
   readonly to?: string;
@@ -257,18 +258,23 @@ function isDated(crawl: Readonly<CrawlIndex>): crawl is DatedCrawl {
   return crawl.from !== undefined && crawl.to !== undefined;
 }
 
-/* The crawl that began last among the given ones. */
-function lastStarted(crawls: readonly DatedCrawl[]): DatedCrawl | undefined {
-  return crawls.toSorted((a, b) => b.from.localeCompare(a.from))[0];
+function newestFirst(crawls: readonly DatedCrawl[]): DatedCrawl[] {
+  return crawls.toSorted((a, b) => b.from.localeCompare(a.from));
 }
 
 /* The newest crawl that overlaps the window, or none when no crawl ran inside it. */
 function crawlForWindow(crawls: CrawlList, from: string, to: string): CrawlIndex | undefined {
-  const dated = crawls.filter((crawl) => isDated(crawl));
-  if ((!from && !to) || dated.length === 0) return crawls[0];
+  if (!from && !to) return crawls[0];
+  const dated = crawls.filter(isDated);
+  if (dated.length === 0) return crawls[0];
   const lower = from ? timestampLowerBound(from) : "";
   const upper = to ? timestampUpperBound(to) : "99999999999999";
-  return lastStarted(dated.filter((crawl) => crawl.from <= upper && crawl.to >= lower));
+  const overlapping = newestFirst(
+    dated.filter((crawl) => crawl.from <= upper && crawl.to >= lower),
+  );
+  const [selected] = overlapping;
+  if (!selected) return undefined;
+  return { ...selected, crawlWindow: overlapping.map((crawl) => crawl.collectionName) };
 }
 
 /* The newest crawl begun by the instant, else the oldest, the rule `selectCapture` applies to captures. */
@@ -277,7 +283,7 @@ function crawlForTimestamp(crawls: CrawlList, wanted: string): CrawlIndex {
   if (!wanted || dated.length === 0) return crawls[0];
   const bound = timestampUpperBound(wanted);
   const oldest = dated.toSorted((a, b) => a.from.localeCompare(b.from))[0];
-  return lastStarted(dated.filter((crawl) => crawl.from <= bound)) ?? oldest ?? crawls[0];
+  return newestFirst(dated.filter((crawl) => crawl.from <= bound))[0] ?? oldest ?? crawls[0];
 }
 
 function commonCrawlContentResponse(
@@ -426,7 +432,7 @@ export class CommonCrawlProvider extends BaseProvider<CommonCrawlOptions> {
       const from = resolveRequestedTimestamp(options.from, "from");
       const to = resolveRequestedTimestamp(options.to, "to");
       const index = await this.resolveIndex(options, (crawls) => crawlForWindow(crawls, from, to));
-      if (!index) return createSuccessResponse([], "commoncrawl", { count: 0 });
+      if (!index) return createSuccessResponse([], "commoncrawl", { count: 0, crawlWindow: [] });
       const collection = index.collectionName;
       collectionName = collection;
 
@@ -441,6 +447,7 @@ export class CommonCrawlProvider extends BaseProvider<CommonCrawlOptions> {
 
       return createSuccessResponse(pages, "commoncrawl", {
         collection,
+        ...(index.crawlWindow && { crawlWindow: index.crawlWindow }),
         count: pages.length,
         queryParams,
       });

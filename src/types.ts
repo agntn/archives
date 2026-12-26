@@ -264,6 +264,10 @@ export interface ResponseMetadata {
   errorDetails?: unknown;
   errorName?: string;
   queryParams?: Record<string, string>;
+  /** Common Crawl indexes overlapping the window, newest first. Only the first was queried. */
+  crawlWindow?: readonly string[];
+  /** A merged listing can hide every Common Crawl hit behind another archive's newer captures. */
+  commonCrawl?: { collection: string; count: number };
   unsupportedProviders?: UnsupportedProviderRecord[];
   [key: string]: unknown;
 }
