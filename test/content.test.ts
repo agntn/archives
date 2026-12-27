@@ -1863,6 +1863,11 @@ describe("content helpers", () => {
     expect(htmlToText("<!doctype html><p>Body</p>")).toBe("Body");
   });
 
+  it("keeps digits after a literal < but strips numbered headings", () => {
+    expect(htmlToText("<h2>Results</h2>p<0.05")).toBe("Results\np<0.05");
+    expect(htmlToText("<p>2<3 and 5>4</p>")).toBe("2<3 and 5>4");
+  });
+
   it("stays linear on markup that never terminates", () => {
     // An archived page is an input an attacker picks, and the byte cap admits
     // 2 MiB of it. The `replace()` chain this scan replaced backtracked
