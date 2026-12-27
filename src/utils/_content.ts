@@ -1068,7 +1068,7 @@ function commentChunk(lower: string, open: number): HtmlChunk | undefined {
 
 function opensMarkupAt(lower: string, open: number): boolean {
   const value = lower.codePointAt(open + 1) ?? Number.NaN;
-  return isNameByte(value) || value === 47 || value === 33 || value === 63;
+  return (value >= 97 && value <= 122) || value === 47 || value === 33 || value === 63;
 }
 
 function noiseTagChunk(lower: string, tag: Readonly<TagName>, open: number): HtmlChunk | undefined {
