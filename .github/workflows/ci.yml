@@ -22,4 +22,6 @@ jobs:
       - run: pnpm lint
       - run: pnpm test:types
       - run: pnpm exec vp test run --coverage
+      - name: Serve the docs without a host override
+        run: pnpm --dir docs test:dev
       - uses: codecov/codecov-action@0fb7174895f61a3b6b78fc075e0cd60383518dac # v5.5.5
