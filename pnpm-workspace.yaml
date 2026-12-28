@@ -15,13 +15,13 @@ catalogs:
     "@agntn/tools": 0.4.2
     "@modelcontextprotocol/sdk": 1.32.3
     "@modelcontextprotocol/server": 2.2.0
-    "@nuxtjs/mcp-toolkit": 0.24.3
+    "@nuxtjs/mcp-toolkit": 0.24.6
     "@vueuse/core": 15.0.0
     agents: 0.28.1
     better-sqlite3: 13.0.3
     c12: 4.0.0-rc.5
     diff: 9.0.0
-    docus: 5.15.0
+    docus: 5.15.1
     entities: 8.1.0
     nuxt: 4.6.4
     ohash: 2.0.12
