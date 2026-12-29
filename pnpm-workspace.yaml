@@ -11,7 +11,7 @@ catalog:
 catalogs:
   deps:
     "@agntn/compressions": 0.2.1
-    "@agntn/hashes": 0.7.3
+    "@agntn/hashes": 0.8.0
     "@agntn/tools": 0.4.2
     "@modelcontextprotocol/sdk": 1.32.3
     "@modelcontextprotocol/server": 2.2.0
