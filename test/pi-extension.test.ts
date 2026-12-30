@@ -1,10 +1,15 @@
-import { readFileSync } from "node:fs";
+import { mkdtempDisposableSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { objectContaining, rangeDescription, stringContaining } from "./_matchers";
-import type {
-  ExtensionAPI,
-  ExtensionCommandContext,
-  ExtensionContext,
-  ToolDefinition,
+import {
+  DefaultPackageManager,
+  loadSkills,
+  SettingsManager,
+  type ExtensionAPI,
+  type ExtensionCommandContext,
+  type ExtensionContext,
+  type ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import archivesExtension from "../extensions/pi/archives";
@@ -748,6 +753,29 @@ describe("Pi package manifest", () => {
     dependencies?: Readonly<Record<string, string>>;
     peerDependencies?: Readonly<Record<string, string>>;
   }>;
+
+  it("finds the archive skills with no other packages installed", async () => {
+    using home = mkdtempDisposableSync(join(tmpdir(), "archives-skills-"));
+    const paths = { cwd: home.path, agentDir: home.path };
+    const manager = new DefaultPackageManager({
+      ...paths,
+      settingsManager: SettingsManager.inMemory(),
+    });
+    const resources = await manager.resolveExtensionSources([join(import.meta.dirname, "..")]);
+    const { diagnostics, skills } = loadSkills({
+      ...paths,
+      includeDefaults: false,
+      skillPaths: resources.skills.filter((skill) => skill.enabled).map((skill) => skill.path),
+    });
+
+    expect(diagnostics).toEqual([]);
+    expect(skills.map((skill) => skill.name).sort()).toEqual([
+      "archives-content",
+      "archives-diff",
+      "archives-library",
+      "archives-snapshots",
+    ]);
+  });
 
   it("leaves the packages Pi supplies to the host", () => {
     expect(hostProvidedPackages.filter((name) => name in (manifest.dependencies ?? {}))).toEqual(
