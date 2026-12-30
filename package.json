@@ -37,7 +37,8 @@
   "files": [
     "dist",
     "extensions",
-    "licenses"
+    "licenses",
+    "skills"
   ],
   "type": "module",
   "sideEffects": false,
@@ -152,6 +153,9 @@
   "pi": {
     "extensions": [
       "./extensions/pi/*.ts"
+    ],
+    "skills": [
+      "./skills"
     ]
   }
 }
