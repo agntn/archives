@@ -170,6 +170,18 @@ function archiveTarget(value: unknown): string {
   return target;
 }
 
+function scanTarget(target: string, maxCaptures: number) {
+  if (!target.includes("://")) return { target, limit: maxCaptures };
+  const url = new URL(target);
+  url.hash = "";
+  return {
+    target: url.href,
+    limit: EVIDENCE_LIMITS.indexRows,
+    pageScan: true,
+    ...(url.pathname === "/" && !url.search ? { order: "newest" } : {}),
+  };
+}
+
 function isContentProvider(value: string): value is ContentProvider {
   return CONTENT_PROVIDER_SET.has(value);
 }
@@ -445,9 +457,8 @@ export function useEvidenceRoom() {
         retry: 0,
         signal,
         query: {
-          target: archiveCase.target,
+          ...scanTarget(archiveCase.target, maxCaptures),
           provider: providerValue,
-          limit: maxCaptures,
           from: archiveCase.from,
           to: archiveCase.to,
           timeout: 10_000,
@@ -456,8 +467,12 @@ export function useEvidenceRoom() {
       });
       ensureCase(archiveCase.id);
       ensureRevision(revision);
-      const pages = result.details.response.pages;
-      const windows = buildCandidatePairs(pages, archiveCase.target).map((pair): ChangeWindow => ({
+      const { pairs, captures } = buildCandidatePairs(
+        result.details.response.pages,
+        archiveCase.target,
+        maxCaptures,
+      );
+      const windows = pairs.map((pair): ChangeWindow => ({
         id: `chg_${globalThis.crypto.randomUUID().slice(0, 12)}`,
         provider: providerValue,
         before: pair.before,
@@ -472,7 +487,7 @@ export function useEvidenceRoom() {
       finish(
         activityId,
         "done",
-        `Found ${windows.length} candidate windows in ${pages.length} captures, all with source links.`,
+        `Found ${windows.length} candidate windows in ${captures} captures, all with source links.`,
       );
       await showRoom();
       const changes = windows.map((window) => ({
@@ -489,7 +504,7 @@ export function useEvidenceRoom() {
         ok: true,
         caseId: archiveCase.id,
         provider: providerValue,
-        captures: pages.length,
+        captures,
         rankedBy:
           "Known index changes come first, then recent captures. Pairs with identical bytes are skipped, and archived pages are not read until inspection.",
         changes,

@@ -26,6 +26,7 @@ export const EVIDENCE_LIMITS = {
   minCaptures: 3,
   maxCaptures: 12,
   defaultCaptures: 7,
+  indexRows: 50,
   excerpt: 760,
   findings: 20,
 } as const;
@@ -295,9 +296,9 @@ export interface CandidateCapturePair {
   readonly byteDelta?: number;
 }
 
-function parsedHttpUrl(value: string, addDefaultScheme = false): URL | undefined {
+function parsedHttpUrl(value: string): URL | undefined {
   try {
-    const url = new URL(addDefaultScheme && !value.includes("://") ? `https://${value}` : value);
+    const url = new URL(value);
     if ((url.protocol !== "http:" && url.protocol !== "https:") || url.username || url.password) {
       return undefined;
     }
@@ -308,27 +309,24 @@ function parsedHttpUrl(value: string, addDefaultScheme = false): URL | undefined
   }
 }
 
-function comparableUrl(value: string): string | undefined {
-  return parsedHttpUrl(value)?.href;
-}
+type ResourceScope = (url: URL) => boolean;
 
-interface ResourceScope {
-  readonly host: string;
-  readonly pathQuery: string;
-}
-
-function resourceScope(value: string, addDefaultScheme = false): ResourceScope | undefined {
-  const url = parsedHttpUrl(value, addDefaultScheme);
-  if (!url) return undefined;
-  const hostname = url.hostname.toLowerCase().replace(/^www\./u, "");
+function discoveryHost(url: URL): string {
+  const hostname = url.hostname.replace(/^www\./u, "");
   const port = url.port === "80" || url.port === "443" ? "" : url.port;
-  return { host: `${hostname}:${port}`, pathQuery: `${url.pathname}${url.search}` };
+  return `${hostname}:${port}`;
 }
 
-function matchesTarget(page: EvidenceArchivePage, target: ResourceScope): boolean {
-  const pageScope = resourceScope(page.url);
-  if (!pageScope || pageScope.host !== target.host) return false;
-  return target.pathQuery === "/" || pageScope.pathQuery === target.pathQuery;
+function resourceScope(target: string): ResourceScope | undefined {
+  const explicit = target.includes("://");
+  const url = parsedHttpUrl(explicit ? target : `https://${target}`);
+  if (!url) return undefined;
+  if (explicit) return (page) => page.href === url.href;
+
+  const host = discoveryHost(url);
+  const pathQuery = url.pathname + url.search;
+  return (page) =>
+    discoveryHost(page) === host && (pathQuery === "/" || page.pathname + page.search === pathQuery);
 }
 
 function elapsedDays(before: string, after: string): number {
@@ -354,10 +352,10 @@ function metadataNumber(
   return Number.isFinite(value) && value >= 0 ? value : undefined;
 }
 
-function candidateGroupKey(page: EvidenceArchivePage, target: ResourceScope): string | undefined {
-  if (!matchesTarget(page, target)) return undefined;
-  const urlKey = comparableUrl(page.url);
-  if (!urlKey) return undefined;
+function candidateGroupKey(page: EvidenceArchivePage, matchesTarget: ResourceScope): string | undefined {
+  const url = parsedHttpUrl(page.url);
+  if (!url || !matchesTarget(url)) return undefined;
+  const urlKey = url.href;
   const provider = metadataText(page._meta, "provider");
   if (!provider) return undefined;
   if (provider !== "memento") return `${provider}\u0000${urlKey}`;
@@ -368,7 +366,8 @@ function candidateGroupKey(page: EvidenceArchivePage, target: ResourceScope): st
 function groupCandidatePages(
   pages: readonly EvidenceArchivePage[],
   target: ResourceScope,
-): Map<string, EvidenceArchivePage[]> {
+  maxCaptures: number,
+) {
   const groups = new Map<string, EvidenceArchivePage[]>();
   const seen = new Set<string>();
   for (const page of pages) {
@@ -380,8 +379,9 @@ function groupCandidatePages(
     const group = groups.get(key) ?? [];
     group.push(page);
     groups.set(key, group);
+    if (seen.size === maxCaptures) break;
   }
-  return groups;
+  return { groups, captures: seen.size };
 }
 
 function digestChange(
@@ -434,20 +434,24 @@ function pairCandidateGroup(group: readonly EvidenceArchivePage[]): CandidateCap
  *
  * @param pages - Bounded archive index rows.
  * @param target - Exact scoped URL or domain.
- * @returns {CandidateCapturePair[]} Ranked pairs with provider and Memento provenance intact.
+ * @param maxCaptures - Limit on distinct captures in scope.
+ * @returns {{ pairs: CandidateCapturePair[]; captures: number }} Ranked pairs and sample size.
  */
 export function buildCandidatePairs(
   pages: readonly EvidenceArchivePage[],
   target: string,
-): CandidateCapturePair[] {
-  const targetScope = resourceScope(target, true);
-  if (!targetScope) return [];
-  const pairs = [...groupCandidatePages(pages, targetScope).values()].flatMap(pairCandidateGroup);
-  return pairs.toSorted(
+  maxCaptures = pages.length,
+): { pairs: CandidateCapturePair[]; captures: number } {
+  const targetScope = resourceScope(target);
+  if (!targetScope) return { pairs: [], captures: 0 };
+  const { groups, captures } = groupCandidatePages(pages, targetScope, maxCaptures);
+  const pairs = [...groups.values()].flatMap(pairCandidateGroup);
+  pairs.sort(
     (a, b) =>
       Number(b.digestChanged === true) - Number(a.digestChanged === true) ||
       b.after.timestamp.localeCompare(a.after.timestamp),
   );
+  return { pairs, captures };
 }
 
 /**
