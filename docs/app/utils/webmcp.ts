@@ -26,6 +26,7 @@ export const EVIDENCE_LIMITS = {
   minCaptures: 3,
   maxCaptures: 12,
   defaultCaptures: 7,
+  indexRows: 50,
   excerpt: 760,
   findings: 20,
 } as const;
@@ -365,7 +366,8 @@ function candidateGroupKey(page: EvidenceArchivePage, matchesTarget: ResourceSco
 function groupCandidatePages(
   pages: readonly EvidenceArchivePage[],
   target: ResourceScope,
-): Map<string, EvidenceArchivePage[]> {
+  maxCaptures: number,
+) {
   const groups = new Map<string, EvidenceArchivePage[]>();
   const seen = new Set<string>();
   for (const page of pages) {
@@ -377,8 +379,9 @@ function groupCandidatePages(
     const group = groups.get(key) ?? [];
     group.push(page);
     groups.set(key, group);
+    if (seen.size === maxCaptures) break;
   }
-  return groups;
+  return { groups, captures: seen.size };
 }
 
 function digestChange(
@@ -431,20 +434,24 @@ function pairCandidateGroup(group: readonly EvidenceArchivePage[]): CandidateCap
  *
  * @param pages - Bounded archive index rows.
  * @param target - Exact scoped URL or domain.
- * @returns {CandidateCapturePair[]} Ranked pairs with provider and Memento provenance intact.
+ * @param maxCaptures - Limit on distinct captures in scope.
+ * @returns {{ pairs: CandidateCapturePair[]; captures: number }} Ranked pairs and sample size.
  */
 export function buildCandidatePairs(
   pages: readonly EvidenceArchivePage[],
   target: string,
-): CandidateCapturePair[] {
+  maxCaptures = pages.length,
+): { pairs: CandidateCapturePair[]; captures: number } {
   const targetScope = resourceScope(target);
-  if (!targetScope) return [];
-  const pairs = [...groupCandidatePages(pages, targetScope).values()].flatMap(pairCandidateGroup);
-  return pairs.toSorted(
+  if (!targetScope) return { pairs: [], captures: 0 };
+  const { groups, captures } = groupCandidatePages(pages, targetScope, maxCaptures);
+  const pairs = [...groups.values()].flatMap(pairCandidateGroup);
+  pairs.sort(
     (a, b) =>
       Number(b.digestChanged === true) - Number(a.digestChanged === true) ||
       b.after.timestamp.localeCompare(a.after.timestamp),
   );
+  return { pairs, captures };
 }
 
 /**

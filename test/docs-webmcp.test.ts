@@ -445,7 +445,7 @@ describe("docs WebMCP tools", () => {
   });
 
   it("never proposes a diff across different original URLs", () => {
-    const windows = buildCandidatePairs(
+    const { pairs: windows } = buildCandidatePairs(
       [
         capture("http://nuxt.com:80/", "2004-01-01T00:00:00Z"),
         capture("http://nuxt.com/", "2004-01-01T00:00:00Z"),
@@ -473,7 +473,7 @@ describe("docs WebMCP tools", () => {
       capture("https://example.com/", "2024-02-01T00:00:00Z", { provider: "arquivo" }),
     ];
 
-    expect(buildCandidatePairs(pages, "example.com")).toEqual([]);
+    expect(buildCandidatePairs(pages, "example.com").pairs).toEqual([]);
   });
 
   it("searches every path in a domain scope without pairing different resources", () => {
@@ -484,7 +484,7 @@ describe("docs WebMCP tools", () => {
       capture("https://example.com/contact", "2024-02-15T00:00:00Z"),
     ];
 
-    const windows = buildCandidatePairs(pages, "example.com");
+    const { pairs: windows } = buildCandidatePairs(pages, "example.com");
 
     expect(windows).toHaveLength(2);
     expect(windows.every((window) => window.before.url === window.after.url)).toBe(true);
@@ -507,8 +507,44 @@ describe("docs WebMCP tools", () => {
       capture(url, "2024-02-01T00:00:00Z"),
     ]);
 
-    expect(buildCandidatePairs(pages, target)).toEqual([
+    expect(buildCandidatePairs(pages, target).pairs).toEqual([
       expect.objectContaining({ before: pages[0], after: pages[1] }),
+    ]);
+  });
+
+  it("counts distinct captures of the requested URL, not the first rows in the index", async () => {
+    const { room, fetchMock } = installEvidenceRoom();
+    const signal = new AbortController().signal;
+    const target = "https://example.com/item";
+    const pages = [
+      capture("http://example.com/item", "2023-01-01T00:00:00Z"),
+      capture("https://www.example.com/item", "2023-02-01T00:00:00Z"),
+      capture("http://example.com/item", "2023-03-01T00:00:00Z"),
+      capture(target, "2024-01-01T00:00:00Z"),
+      capture(target, "2024-01-01T00:00:00Z"),
+      capture(target, "2024-02-01T00:00:00Z"),
+      capture(target, "2024-03-01T00:00:00Z"),
+      capture(target, "2024-04-01T00:00:00Z"),
+    ];
+    fetchMock.mockResolvedValueOnce({
+      providers: [{ provider: "wayback", state: "ok", count: pages.length }],
+    });
+    await room.scopeCase({ target, question: "What changed?" }, signal);
+    fetchMock.mockImplementationOnce(
+      (_, { query }: { readonly query: { readonly limit: number } }) => ({
+        details: { response: { pages: pages.slice(0, query.limit) } },
+      }),
+    );
+
+    const result = await room.findChanges(
+      { caseId: room.state.value.archiveCase!.id, maxCaptures: 3 },
+      signal,
+    );
+
+    expect(result).toMatchObject({ captures: 3 });
+    expect(room.state.value.windows).toMatchObject([
+      { before: pages[5], after: pages[6] },
+      { before: pages[3], after: pages[5] },
     ]);
   });
 
@@ -534,7 +570,7 @@ describe("docs WebMCP tools", () => {
 
     expect(fetchMock.mock.lastCall).toMatchObject([
       "/api/snapshots",
-      { query: { target: "https://example.com/", order: "newest" } },
+      { query: { target: "https://example.com/", order: "newest", pageScan: true } },
     ]);
     expect(room.state.value.windows).toMatchObject([{ before: pages[0], after: pages[1] }]);
   });
@@ -545,13 +581,13 @@ describe("docs WebMCP tools", () => {
       capture("https://example.com/About?view=A", "2024-02-01T00:00:00Z"),
     ];
 
-    expect(buildCandidatePairs(pages, "example.com/about?view=A")).toEqual([]);
-    expect(buildCandidatePairs(pages, "example.com/About?view=a")).toEqual([]);
-    expect(buildCandidatePairs(pages, "example.com/About?view=A")).toHaveLength(1);
+    expect(buildCandidatePairs(pages, "example.com/about?view=A").pairs).toEqual([]);
+    expect(buildCandidatePairs(pages, "example.com/About?view=a").pairs).toEqual([]);
+    expect(buildCandidatePairs(pages, "example.com/About?view=A").pairs).toHaveLength(1);
   });
 
   it("keeps Memento capture pairs inside one underlying archive", () => {
-    const windows = buildCandidatePairs(
+    const { pairs: windows } = buildCandidatePairs(
       [
         capture("https://example.com/", "2024-01-01T00:00:00Z", {
           provider: "memento",
@@ -580,7 +616,7 @@ describe("docs WebMCP tools", () => {
   });
 
   it("uses archive index digests to omit capture pairs that are identical at byte level", () => {
-    const windows = buildCandidatePairs(
+    const { pairs: windows } = buildCandidatePairs(
       [
         capture("https://example.com/", "2024-01-01T00:00:00Z", { digest: "A", length: "100" }),
         capture("https://example.com/", "2024-02-01T00:00:00Z", { digest: "A", length: "100" }),
