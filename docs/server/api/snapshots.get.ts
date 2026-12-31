@@ -11,6 +11,7 @@ export default defineEventHandler(async (event) => {
     target: requireString(query, "target", LIMITS.target),
     provider: readString(query, "provider", LIMITS.parameter) ?? "all",
     limit: readInt(query, "limit", 1, LIMITS.snapshots) ?? 12,
+    order: readString(query, "order", LIMITS.parameter),
     from: readString(query, "from", LIMITS.parameter),
     to: readString(query, "to", LIMITS.parameter),
     collection: readString(query, "collection", LIMITS.parameter),

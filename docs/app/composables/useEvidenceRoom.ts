@@ -170,6 +170,16 @@ function archiveTarget(value: unknown): string {
   return target;
 }
 
+function scanTarget(target: string) {
+  if (!target.includes("://")) return { target };
+  const url = new URL(target);
+  url.hash = "";
+  return {
+    target: url.href,
+    ...(url.pathname === "/" && !url.search ? { order: "newest" } : {}),
+  };
+}
+
 function isContentProvider(value: string): value is ContentProvider {
   return CONTENT_PROVIDER_SET.has(value);
 }
@@ -445,7 +455,7 @@ export function useEvidenceRoom() {
         retry: 0,
         signal,
         query: {
-          target: archiveCase.target,
+          ...scanTarget(archiveCase.target),
           provider: providerValue,
           limit: maxCaptures,
           from: archiveCase.from,

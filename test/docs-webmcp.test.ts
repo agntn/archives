@@ -493,6 +493,52 @@ describe("docs WebMCP tools", () => {
     );
   });
 
+  it.each([
+    ["https://example.com/item", "http://example.com/item"],
+    ["https://www.example.com/item", "https://example.com/item"],
+    ["https://example.com/item", "https://example.com:80/item"],
+    ["http://example.com/item", "http://example.com:443/item"],
+    ["https://example.com/", "https://example.com/child"],
+    ["https://example.com", "https://example.com/?page=2"],
+    ["https://example.com/item?q=A", "https://www.example.com/item?q=A"],
+  ])("matches %s but not %s", (target, other) => {
+    const pages = [target, other].flatMap((url) => [
+      capture(url, "2024-01-01T00:00:00Z"),
+      capture(url, "2024-02-01T00:00:00Z"),
+    ]);
+
+    expect(buildCandidatePairs(pages, target)).toEqual([
+      expect.objectContaining({ before: pages[0], after: pages[1] }),
+    ]);
+  });
+
+  it("scans the home page rather than a prefix and keeps the original capture URLs", async () => {
+    const { room, fetchMock } = installEvidenceRoom();
+    const signal = new AbortController().signal;
+    fetchMock.mockResolvedValueOnce({
+      providers: [{ provider: "wayback", state: "ok", count: 4 }],
+    });
+    await room.scopeCase(
+      { target: "https://EXAMPLE.com:443/#news", question: "What changed?" },
+      signal,
+    );
+    const pages = [
+      capture("https://example.com/", "2024-01-01T00:00:00Z"),
+      capture("https://example.com:443/", "2024-02-01T00:00:00Z"),
+      capture("https://example.com/news", "2024-01-01T00:00:00Z"),
+      capture("https://example.com/news", "2024-02-01T00:00:00Z"),
+    ];
+    fetchMock.mockResolvedValueOnce({ details: { response: { pages } } });
+
+    await room.findChanges({ caseId: room.state.value.archiveCase!.id }, signal);
+
+    expect(fetchMock.mock.lastCall).toMatchObject([
+      "/api/snapshots",
+      { query: { target: "https://example.com/", order: "newest" } },
+    ]);
+    expect(room.state.value.windows).toMatchObject([{ before: pages[0], after: pages[1] }]);
+  });
+
   it("does not fold case-sensitive paths or query strings into the scoped resource", () => {
     const pages = [
       capture("https://example.com/About?view=A", "2024-01-01T00:00:00Z"),
